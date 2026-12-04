@@ -1,0 +1,9 @@
+/airghost
+/dist/
+*.exe
+*.test
+*.out
+coverage.txt
+baseline.json
+.DS_Store
+*.swp
