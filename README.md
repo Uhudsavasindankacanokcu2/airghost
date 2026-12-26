@@ -2,8 +2,10 @@
 
 Local network, smart-home, and camera privacy x-ray. Zero root, zero Docker, single zero-dependency Go binary with passive Tuya beacon decoding, UPnP IGD port-forward auditing, RTSP auth checks, and an embedded radial topology map.
 
+[![GitHub Stars](https://img.shields.io/github/stars/Uhudsavasindankacanokcu2/airghost?style=flat&logo=github)](https://github.com/Uhudsavasindankacanokcu2/airghost/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/Uhudsavasindankacanokcu2/airghost/total?style=flat)](https://github.com/Uhudsavasindankacanokcu2/airghost/releases)
+[![Release](https://img.shields.io/github/v/release/Uhudsavasindankacanokcu2/airghost?style=flat)](https://github.com/Uhudsavasindankacanokcu2/airghost/releases)
 [![CI](https://github.com/Uhudsavasindankacanokcu2/airghost/actions/workflows/ci.yml/badge.svg)](https://github.com/Uhudsavasindankacanokcu2/airghost/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Uhudsavasindankacanokcu2/airghost)](https://github.com/Uhudsavasindankacanokcu2/airghost/releases)
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -63,6 +65,33 @@ airghost test
 ```
 
 Use only on networks you own or have permission to scan.
+
+## Common use cases
+
+- **Zero-root Airbnb & hotel Wi-Fi camera check:** run `airghost scan --airbnb --html report.html` to get a clear `CLEAR`/`WARN` verdict flagging IP camera OUIs, ONVIF WS-Discovery devices, and open RTSP streams without root or Docker.
+- **Passively uncover Tuya smart-home & camera beacons:** decode plaintext (`UDP/6666`) and AES-128-ECB (`UDP/6667`) Tuya local broadcasts automatically, even in `--passive` mode.
+- **Audit router exposure & unauthenticated video feeds:** query UPnP IGD `GetGenericPortMappingEntry` for hidden port-forwards opened on your gateway, and safely probe RTSP `DESCRIBE` to catch unauthenticated `200 OK` camera streams.
+
+## Related zero-dependency security tools
+
+Install any tool via `brew tap Uhudsavasindankacanokcu2/tap`:
+
+| Tool | Purpose | Stack |
+| --- | --- | --- |
+| [unleak](https://github.com/Uhudsavasindankacanokcu2/unleak) | Local secret, PII, and stdio/HTTP MCP firewall for AI coding agents | Go (stdlib) |
+| [unphone](https://github.com/Uhudsavasindankacanokcu2/unphone) | CLI egress monitor, telemetry snitch, and encrypted DoH/DoT DNS sinkhole | Go (stdlib) |
+| [reproof](https://github.com/Uhudsavasindankacanokcu2/reproof) | Binary supply-chain diff & hardening verifier for ELF, Mach-O/Fat, PE | Rust (stdlib) |
+| [airghost](https://github.com/Uhudsavasindankacanokcu2/airghost) | Zero-root LAN, Tuya IoT, UPnP IGD, and hidden camera scanner | Go (stdlib) |
+
+## Star History
+
+<a href="https://star-history.com/#Uhudsavasindankacanokcu2/airghost&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/airghost&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/airghost&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Uhudsavasindankacanokcu2/airghost&type=Date" />
+ </picture>
+</a>
 
 ## License
 

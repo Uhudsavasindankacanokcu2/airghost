@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-26
+
+- **Passive Tuya UDP beacon decoder:** listens non-root on `UDP/6666` (plaintext) and `UDP/6667` (AES-128-ECB) to uncover smart-home devices and cameras automatically.
+- **UPnP IGD router pinhole auditor:** queries `WANIPConnection`/`WANPPPConnection` `GetGenericPortMappingEntry` (SSRF-guarded) to expose active router port-forwards.
+- **RTSP `DESCRIBE` unauthenticated stream check:** detects open `200 OK` / SDP `m=video` streams (CRITICAL, score `100`) vs `401 Unauthorized` realms.
+- **NetBIOS, mDNS TXT enrichment, NDP & HTML export:** adds `UDP/137` NBSTAT probes, mDNS `deviceid=`/`model=`/`md=` + Apple vendor enrichment, IPv6 NDP helpers, standalone `--html report.html`, fuzz tests, and Node 24 CI workflows.
+
 ## v1.1.0 - 2026-12-26
 
 - **Zero-root `/24` ARP cache warm-up:** actively pokes private RFC1918 subnets (max 2 `/24`s, disable with `--no-sweep` or `--passive`) to uncover silent firewalled cameras absent from cold ARP tables.
