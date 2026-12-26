@@ -12,7 +12,7 @@ Zero-root LAN discovery, passive IoT beacon decoding, UPnP IGD port-forward audi
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Security advisories](https://github.com/Uhudsavasindankacanokcu2/airghost/security/advisories/new) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Security advisories](https://github.com/Uhudsavasindankacanokcu2/airghost/security/advisories/new) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Sponsor](https://github.com/sponsors/Uhudsavasindankacanokcu2)
 
 <p align="center">
   <img src="assets/terminal.svg" alt="Sample airghost scan output with Airbnb verdict, Tuya beacon, TLS SAN enrichment, and CSV export" width="880">
