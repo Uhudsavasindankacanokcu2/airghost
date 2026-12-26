@@ -15,13 +15,16 @@ import (
 
 // PortInfo captures service metadata safely gathered from a local LAN port.
 type PortInfo struct {
-	Port      int    `json:"port"`
-	Service   string `json:"service"`
-	Banner    string `json:"banner,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Server    string `json:"server,omitempty"`
-	TLSCN     string `json:"tls_cn,omitempty"`
-	TLSIssuer string `json:"tls_issuer,omitempty"`
+	Port       int    `json:"port"`
+	Service    string `json:"service"`
+	Banner     string `json:"banner,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Server     string `json:"server,omitempty"`
+	AuthRealm  string `json:"auth_realm,omitempty"`
+	TLSCN      string `json:"tls_cn,omitempty"`
+	TLSIssuer  string `json:"tls_issuer,omitempty"`
+	SelfSigned bool   `json:"self_signed,omitempty"`
+	TLSExpiry  string `json:"tls_expiry,omitempty"`
 }
 
 var defaultPorts = []struct {
@@ -35,14 +38,22 @@ var defaultPorts = []struct {
 	{445, "smb"},
 	{554, "rtsp"},
 	{1883, "mqtt"},
+	{2323, "telnet-alt"},
+	{5000, "upnp-http"},
 	{5555, "adb"},
+	{8000, "hikvision-sdk"},
 	{8080, "http-alt"},
+	{8123, "home-assistant"},
 	{8443, "https-alt"},
 	{8554, "rtsp-alt"},
 	{9100, "printer"},
+	{37777, "dahua-sdk"},
 }
 
-var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+var (
+	titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	realmRe = regexp.MustCompile(`(?i)realm="([^"]+)"`)
+)
 
 // Host safely probes common service ports on a private RFC1918/loopback host.
 // Non-private IPs are rejected immediately.
@@ -91,12 +102,42 @@ func probePort(ip string, port int, svc string, timeout time.Duration) (PortInfo
 		if line, err := bufio.NewReader(conn).ReadString('\n'); err == nil {
 			info.Banner = strings.TrimSpace(line)
 		}
-	case 80, 8080:
+	case 554, 8554:
+		fillRTSPOptions(conn, ip, port, &info)
+	case 80, 5000, 8080, 8123:
 		fillHTTPInfo(ip, port, false, timeout, &info)
 	case 443, 8443:
 		fillTLSAndHTTPInfo(ip, port, timeout, &info)
 	}
 	return info, true
+}
+
+func fillRTSPOptions(conn net.Conn, ip string, port int, info *PortInfo) {
+	req := fmt.Sprintf("OPTIONS rtsp://%s:%d/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: airghost/1.1\r\n\r\n", ip, port)
+	if _, err := conn.Write([]byte(req)); err != nil {
+		return
+	}
+	br := bufio.NewReader(conn)
+	var parts []string
+	for i := 0; i < 16; i++ {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			break
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			break
+		}
+		low := strings.ToLower(line)
+		if i == 0 && strings.HasPrefix(low, "rtsp/") {
+			parts = append(parts, line)
+		} else if strings.HasPrefix(low, "server:") || strings.HasPrefix(low, "public:") {
+			parts = append(parts, line)
+		}
+	}
+	if len(parts) > 0 {
+		info.Banner = strings.Join(parts, " | ")
+	}
 }
 
 func fillHTTPInfo(ip string, port int, useTLS bool, timeout time.Duration, info *PortInfo) {
@@ -107,7 +148,7 @@ func fillHTTPInfo(ip string, port int, useTLS bool, timeout time.Duration, info 
 	client := &http.Client{
 		Timeout: timeout + 200*time.Millisecond,
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // local LAN self-signed certs
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
 	}
 	resp, err := client.Get(fmt.Sprintf("%s://%s:%d/", scheme, ip, port))
@@ -116,6 +157,13 @@ func fillHTTPInfo(ip string, port int, useTLS bool, timeout time.Duration, info 
 	}
 	defer resp.Body.Close()
 	info.Server = resp.Header.Get("Server")
+	if wa := resp.Header.Get("WWW-Authenticate"); wa != "" {
+		if m := realmRe.FindStringSubmatch(wa); len(m) == 2 {
+			info.AuthRealm = m[1]
+		} else {
+			info.AuthRealm = wa
+		}
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
 	if err != nil {
 		return
@@ -132,7 +180,7 @@ func fillHTTPInfo(ip string, port int, useTLS bool, timeout time.Duration, info 
 func fillTLSAndHTTPInfo(ip string, port int, timeout time.Duration, info *PortInfo) {
 	dialer := &net.Dialer{Timeout: timeout}
 	tconn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)), &tls.Config{
-		InsecureSkipVerify: true, // local LAN certificate inspection
+		InsecureSkipVerify: true,
 	})
 	if err == nil {
 		state := tconn.ConnectionState()
@@ -148,6 +196,10 @@ func fillTLSAndHTTPInfo(ip string, port int, timeout time.Duration, info *PortIn
 			info.TLSIssuer = cert.Issuer.CommonName
 			if info.TLSIssuer == "" && len(cert.Issuer.Organization) > 0 {
 				info.TLSIssuer = cert.Issuer.Organization[0]
+			}
+			info.SelfSigned = cert.Subject.String() == cert.Issuer.String()
+			if !cert.NotAfter.IsZero() {
+				info.TLSExpiry = cert.NotAfter.UTC().Format("2006-01-02")
 			}
 		}
 		_ = tconn.Close()

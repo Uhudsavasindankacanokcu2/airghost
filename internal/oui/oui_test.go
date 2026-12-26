@@ -14,7 +14,7 @@ func TestNormalizeAndLookup(t *testing.T) {
 	if randInfo.Hint != "mobile" {
 		t.Fatalf("expected randomized mac detected, got %+v", randInfo)
 	}
-	if PrefixCount() < 120 {
-		t.Fatalf("expected >=120 OUI prefixes, got %d", PrefixCount())
+	if PrefixCount() < 280 {
+		t.Fatalf("expected >=280 OUI prefixes, got %d", PrefixCount())
 	}
 }

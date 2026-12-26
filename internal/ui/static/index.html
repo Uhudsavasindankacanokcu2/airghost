@@ -31,6 +31,8 @@
     padding: 14px 20px;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
+    flex-wrap: wrap;
+    gap: 8px;
   }
   header h1 { margin: 0; font-size: 15px; }
   button {
@@ -44,19 +46,22 @@
     cursor: pointer;
   }
   button:hover { border-color: var(--accent); }
+  button.active { background: #1f6feb; border-color: #1f6feb; }
   main { max-width: 1280px; margin: 0 auto; padding: 18px 20px; display: grid; gap: 16px; }
-  .layout { display: grid; grid-template-columns: 1fr 340px; gap: 16px; }
-  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .layout { display: grid; grid-template-columns: 1fr 380px; gap: 16px; }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .head { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  .head { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; }
   #map { width: 100%; height: 420px; display: block; background: #0a0e14; }
-  .drawer { padding: 14px; display: grid; gap: 10px; align-content: start; }
-  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 6px; font-size: 12px; }
+  .drawer { padding: 14px; display: grid; gap: 10px; align-content: start; font-size: 12px; }
+  .kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px; }
   .k { color: var(--muted); }
   .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid currentColor; }
   .risk-high { color: var(--high); }
   .risk-medium { color: var(--med); }
   .risk-low { color: var(--low); }
+  .port-item { padding: 4px 6px; background: #0d1117; border: 1px solid #21262d; border-radius: 4px; margin-bottom: 4px; font-size: 11px; }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: 8px 12px; border-bottom: 1px solid #21262d; text-align: left; }
   th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
@@ -66,10 +71,11 @@
 <body>
 <header>
   <h1>airghost <span style="color:var(--muted);font-weight:400">/ lan privacy x-ray</span></h1>
-  <div style="display:flex;gap:8px;align-items:center">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <span id="summary" style="color:var(--muted);font-size:12px">scanning...</span>
     <button id="rescanBtn">Rescan</button>
     <button id="exportBtn">JSON</button>
+    <button id="exportMdBtn">Markdown</button>
   </div>
 </header>
 <main>
@@ -84,10 +90,18 @@
     </aside>
   </div>
   <section class="panel">
-    <div class="head"><strong>Discovered devices</strong></div>
+    <div class="head">
+      <strong>Discovered devices</strong>
+      <div class="filters">
+        <button data-filter="all" class="active">All</button>
+        <button data-filter="high">High Risk</button>
+        <button data-filter="camera">Cameras</button>
+        <button data-filter="iot">IoT</button>
+      </div>
+    </div>
     <div style="overflow-x:auto">
       <table>
-        <thead><tr><th>IP</th><th>MAC</th><th>Vendor</th><th>Kind</th><th>Ports</th><th>Risk</th><th>Flags</th></tr></thead>
+        <thead><tr><th>IP</th><th>MAC</th><th>Vendor</th><th>Kind</th><th>Ports</th><th>Score</th><th>Risk</th><th>Flags</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
@@ -96,6 +110,7 @@
 <script>
 let snap = null;
 let selectedIP = null;
+let activeFilter = 'all';
 
 function esc(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -105,28 +120,49 @@ function riskColor(r) {
   return r === 'high' ? '#f85149' : (r === 'medium' ? '#d29922' : '#3fb950');
 }
 
+function filterDevices(devs) {
+  switch (activeFilter) {
+    case 'high': return devs.filter(d => d.risk === 'high');
+    case 'camera': return devs.filter(d => d.kind === 'camera');
+    case 'iot': return devs.filter(d => d.kind === 'iot_sensor' || d.kind === 'smart_tv' || d.kind === 'smart_speaker');
+    default: return devs;
+  }
+}
+
 function renderInspector(d) {
   const el = document.getElementById('drawer');
   if (!d) {
     el.innerHTML = '<span style="color:var(--muted)">Select a device on the map or table.</span>';
     return;
   }
-  const ports = (d.ports || []).map(p => `${p.port}/${p.service}`).join(', ') || 'none';
+  const portsHtml = (d.ports || []).map(p => {
+    const extra = [];
+    if (p.banner) extra.push(esc(p.banner));
+    if (p.title) extra.push(`title: ${esc(p.title)}`);
+    if (p.server) extra.push(`server: ${esc(p.server)}`);
+    if (p.auth_realm) extra.push(`realm: ${esc(p.auth_realm)}`);
+    if (p.tls_cn) extra.push(`tls: ${esc(p.tls_cn)}${p.self_signed ? ' (self-signed)' : ''}${p.tls_expiry ? ' exp ' + esc(p.tls_expiry) : ''}`);
+    return `<div class="port-item"><strong>${p.port}/${esc(p.service)}</strong>${extra.length ? '<br><span style="color:var(--muted)">' + extra.join(' · ') + '</span>' : ''}</div>`;
+  }).join('') || '<span style="color:var(--muted)">none</span>';
   const svcs = (d.services || []).join(', ') || 'none';
+  const txt = (d.txt || []).join(', ') || 'none';
+  const onvifHtml = d.onvif ? `<div class="kv"><span class="k">ONVIF</span><span>${esc(d.onvif.name || d.onvif.hardware || d.onvif.xaddrs || 'detected')}</span></div>` : '';
   const reasons = (d.reasons || []).map(r => `<li style="color:var(--high)">${esc(r)}</li>`).join('') || '<li style="color:var(--low)">no risk flags</li>';
   el.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center">
       <strong style="font-size:14px">${esc(d.friendly_name || d.hostname || d.ip)}</strong>
-      <span class="pill risk-${esc(d.risk)}">${esc(d.risk)}</span>
+      <span class="pill risk-${esc(d.risk)}">${esc(d.risk)} (${d.risk_score || 0})</span>
     </div>
     <div class="kv"><span class="k">IP</span><span>${esc(d.ip)}</span></div>
     <div class="kv"><span class="k">MAC</span><span>${esc(d.mac || 'n/a')}</span></div>
     <div class="kv"><span class="k">Vendor</span><span>${esc(d.vendor)}</span></div>
-    <div class="kv"><span class="k">Kind</span><span>${esc(d.kind)}</span></div>
+    <div class="kv"><span class="k">Kind</span><span>${esc(d.kind)} (${esc(d.confidence || 'low')} conf.)</span></div>
     <div class="kv"><span class="k">Model</span><span>${esc(d.model || 'n/a')}</span></div>
-    <div class="kv"><span class="k">Open ports</span><span>${esc(ports)}</span></div>
+    ${onvifHtml}
     <div class="kv"><span class="k">mDNS</span><span>${esc(svcs)}</span></div>
-    <div><div class="k" style="margin-bottom:4px">Risk flags</div><ul style="margin:0;padding-left:18px;font-size:12px">${reasons}</ul></div>
+    <div class="kv"><span class="k">TXT</span><span>${esc(txt)}</span></div>
+    <div><div class="k" style="margin-bottom:4px">Open ports</div>${portsHtml}</div>
+    <div><div class="k" style="margin-bottom:4px">Risk flags</div><ul style="margin:0;padding-left:18px">${reasons}</ul></div>
   `;
 }
 
@@ -172,7 +208,8 @@ function renderMap(devices) {
 
 function renderTable(devices) {
   const rows = document.getElementById('rows');
-  rows.innerHTML = devices.map(d => {
+  const shown = filterDevices(devices);
+  rows.innerHTML = shown.map(d => {
     const ports = (d.ports || []).map(p => p.port).join(', ') || '-';
     const cls = d.ip === selectedIP ? ' class="sel"' : '';
     return `<tr data-ip="${esc(d.ip)}"${cls}>
@@ -181,6 +218,7 @@ function renderTable(devices) {
       <td>${esc(d.vendor)}</td>
       <td>${esc(d.kind)}</td>
       <td>${esc(ports)}</td>
+      <td>${d.risk_score || 0}</td>
       <td><span class="pill risk-${esc(d.risk)}">${esc(d.risk)}</span></td>
       <td style="color:var(--muted)">${esc((d.reasons || []).length ? d.reasons[0] : '-')}</td>
     </tr>`;
@@ -208,8 +246,17 @@ async function scan() {
   if (selectedIP) renderInspector(devs.find(d => d.ip === selectedIP));
 }
 
+document.querySelectorAll('.filters button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filters button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeFilter = btn.dataset.filter;
+    if (snap) renderTable(snap.devices || []);
+  });
+});
 document.getElementById('rescanBtn').addEventListener('click', scan);
 document.getElementById('exportBtn').addEventListener('click', () => { window.open('/api/scan?download=1', '_blank'); });
+document.getElementById('exportMdBtn').addEventListener('click', () => { window.open('/api/scan.md', '_blank'); });
 scan();
 </script>
 </body>

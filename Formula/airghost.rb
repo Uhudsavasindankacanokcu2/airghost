@@ -1,7 +1,7 @@
 class Airghost < Formula
   desc "Local network, smart-home, and camera privacy x-ray"
   homepage "https://github.com/Uhudsavasindankacanokcu2/airghost"
-  version "1.0.0"
+  version "1.1.0"
   license "MIT"
 
   on_macos do

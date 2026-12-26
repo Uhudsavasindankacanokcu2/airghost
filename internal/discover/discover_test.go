@@ -65,3 +65,16 @@ func TestSSDPXMLAndSSRFGuard(t *testing.T) {
 		t.Fatalf("SSRF guard failed to block metadata/public URL")
 	}
 }
+
+func TestONVIFProbeMatchAndLocalSubnets(t *testing.T) {
+	xml := `<?xml version="1.0"?><soap:Envelope><soap:Body><d:ProbeMatches><d:ProbeMatch>` +
+		`<d:Types>dn:NetworkVideoTransmitter</d:Types>` +
+		`<d:XAddrs>http://192.168.1.50:8000/onvif/device_service</d:XAddrs>` +
+		`<d:Scopes>onvif://www.onvif.org/name/Lobby%20Cam onvif://www.onvif.org/hardware/DS-2CD2143</d:Scopes>` +
+		`</d:ProbeMatch></d:ProbeMatches></soap:Body></soap:Envelope>`
+	dev := ParseONVIFProbeMatch("192.168.1.50", []byte(xml))
+	if dev == nil || dev.Name != "Lobby Cam" || dev.Hardware != "DS-2CD2143" || dev.XAddrs == "" {
+		t.Fatalf("unexpected onvif parse: %+v", dev)
+	}
+	_ = LocalSubnets()
+}

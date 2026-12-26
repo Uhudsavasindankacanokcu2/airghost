@@ -13,11 +13,11 @@ Local network, smart-home, and camera privacy x-ray. Zero root, zero Docker, sin
 
 ## Features
 
-- **Zero-root discovery:** reads macOS `arp -an` / Linux `/proc/net/arp`, sends pure-Go mDNS (`224.0.0.251:5353`) PTR queries, and runs SSDP `M-SEARCH` (`239.255.255.250:1900`) with a strict RFC1918/loopback SSRF guard when fetching UPnP XML descriptors.
-- **Offline vendor intelligence:** 182 curated IEEE OUI prefixes covering cameras (Hikvision, Dahua, Reolink, Wyze, Eufy, Ring, Axis, Foscam, Ezviz, Arlo), IoT (Espressif, Tuya, Xiaomi, Philips Hue, Aqara, Shelly, Meross, Roborock, Dyson), smart TVs, routers, NAS, printers, and randomized MAC detection.
-- **Safe local banner & TLS probe:** opt-out with `--passive`. Inspects only private LAN IPs for RTSP (`554`/`8554`), Telnet (`23`), ADB (`5555`), MQTT (`1883`), SSH (`22`), HTTP `<title>`/`Server`, and self-signed TLS cert CN/SAN/O metadata.
-- **Explainable risk engine & `--airbnb` mode:** flags camera OUIs, open RTSP streams, camera keywords in mDNS/SSDP/titles/certs, exposed Telnet/ADB, and unencrypted MQTT with clear human-readable reasons.
-- **Drift monitor & embedded topology UI:** `airghost watch` alerts on new devices or newly opened ports; `airghost ui` serves a zero-CDN interactive SVG radial topology map at `127.0.0.1:7878`.
+- **Zero-root discovery:** reads macOS `arp -an` / Linux `/proc/net/arp` (with active RFC1918 `/24` ARP warm-up unless `--passive`/`--no-sweep`), sends pure-Go mDNS (`224.0.0.251:5353`, incl. `_onvif`, `_axis-video`, `_matter`, `_esphomelib`, `_homekit`, `_miio`), SSDP `M-SEARCH` (`239.255.255.250:1900`, SSRF-guarded), and WS-Discovery ONVIF camera probes (`239.255.255.250:3702`).
+- **Offline vendor intelligence:** 280+ curated IEEE OUI prefixes covering cameras (Hikvision, Dahua, Reolink, Uniview, Lorex, Swann, Wyze, Eufy, Ring, Blink, Nest, Axis, Foscam, Ezviz, Arlo, Hanwha, Vivotek, Mobotix), IoT (Espressif, Tuya, TP-Link Tapo/Kasa, Xiaomi, Philips Hue, Aqara, Shelly, Meross, Roborock, Dyson, SwitchBot, Govee, Nanoleaf, Ecobee, August, Yale, BroadLink), smart TVs, routers, NAS, printers, and randomized MAC detection.
+- **Safe local banner, RTSP & TLS probe:** opt-out with `--passive`. Inspects only private LAN IPs for RTSP `OPTIONS` (`554`/`8554`), Hikvision/Dahua SDK (`8000`/`37777`), Home Assistant (`8123`), Telnet (`23`/`2323`), ADB (`5555`), MQTT (`1883`), SSH (`22`), HTTP `<title>`/`Server`/`WWW-Authenticate` realm, and TLS CN/SAN/self-signed/expiry metadata.
+- **Explainable risk scoring & `--airbnb` verdict:** computes `0-100` `risk_score` and `confidence` (`low`/`medium`/`high`), printing a clear `CLEAR`/`WARN` verdict in `--airbnb` mode.
+- **Drift monitor, ARP-spoof alerts & topology UI:** `airghost diff <old> <new>`, `airghost watch` (alerts on new devices, new ports, and `[arp-spoof]` gateway MAC changes), and `airghost ui` serving a zero-CDN interactive SVG radial topology map at `127.0.0.1:7878` with `/api/scan.md` export.
 
 ## Install
 

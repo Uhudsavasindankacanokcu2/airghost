@@ -17,9 +17,12 @@ type Snapshot struct {
 
 // Diff summarizes changes between a saved baseline and a fresh scan.
 type Diff struct {
-	NewDevices  []classify.Device `json:"new_devices,omitempty"`
-	GoneDevices []classify.Device `json:"gone_devices,omitempty"`
-	NewPorts    []PortChange      `json:"new_ports,omitempty"`
+	NewDevices     []classify.Device `json:"new_devices,omitempty"`
+	GoneDevices    []classify.Device `json:"gone_devices,omitempty"`
+	NewPorts       []PortChange      `json:"new_ports,omitempty"`
+	GatewaySpoofed bool              `json:"gateway_spoofed,omitempty"`
+	GatewayMACOld  string            `json:"gateway_mac_old,omitempty"`
+	GatewayMACNew  string            `json:"gateway_mac_new,omitempty"`
 }
 
 // PortChange records a newly opened port on a previously known host.
@@ -50,7 +53,7 @@ func Load(path string) (Snapshot, error) {
 }
 
 // Compare computes deterministic differences between oldSnap and newSnap,
-// keying devices by MAC when known (otherwise IP).
+// keying devices by MAC when known (otherwise IP), and detecting gateway MAC spoofing.
 func Compare(oldSnap, newSnap Snapshot) Diff {
 	key := func(d classify.Device) string {
 		if d.MAC != "" {
@@ -60,15 +63,29 @@ func Compare(oldSnap, newSnap Snapshot) Diff {
 	}
 
 	oldMap := make(map[string]classify.Device, len(oldSnap.Devices))
+	oldGW := ""
 	for _, d := range oldSnap.Devices {
 		oldMap[key(d)] = d
+		if d.IsGateway || (oldSnap.Gateway != "" && d.IP == oldSnap.Gateway) {
+			oldGW = d.MAC
+		}
 	}
 	newMap := make(map[string]classify.Device, len(newSnap.Devices))
+	newGW := ""
 	for _, d := range newSnap.Devices {
 		newMap[key(d)] = d
+		if d.IsGateway || (newSnap.Gateway != "" && d.IP == newSnap.Gateway) {
+			newGW = d.MAC
+		}
 	}
 
 	var diff Diff
+	if oldGW != "" && newGW != "" && oldGW != newGW {
+		diff.GatewaySpoofed = true
+		diff.GatewayMACOld = oldGW
+		diff.GatewayMACNew = newGW
+	}
+
 	for k, nd := range newMap {
 		od, existed := oldMap[k]
 		if !existed {

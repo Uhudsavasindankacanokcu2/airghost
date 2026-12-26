@@ -32,15 +32,17 @@ const usageText = `airghost - local network, smart-home, and camera privacy x-ra
 
 Usage:
   airghost scan [flags]              Discover LAN devices, classify, and flag risks
-  airghost watch [flags]             Monitor LAN for new devices or newly opened ports
+  airghost diff <old> <new> [--json] Compare two saved baseline JSON snapshots
+  airghost watch [flags]             Monitor LAN for new devices, ports, or gateway ARP spoofing
   airghost ui [--listen addr]        Launch local zero-CDN radial topology map
   airghost oui <mac>                 Look up IEEE vendor prefix offline
   airghost test                      Run offline self-verification suite
   airghost version                   Print version
 
 Scan flags:
-  --airbnb                           Escalate camera OUI/keyword matches to HIGH risk
-  --passive                          Skip TCP/HTTP/TLS banner probes (ARP+mDNS+SSDP only)
+  --airbnb                           Escalate camera OUI/keyword matches to HIGH risk with verdict
+  --passive                          Skip subnet ARP warm-up and TCP/HTTP/RTSP/TLS probes
+  --no-sweep                         Skip /24 kernel ARP cache warm-up during active scans
   --timeout 2s                       Discovery multicast wait timeout
   --json / --md                      Structured output format
   --save-baseline <path>             Persist baseline JSON for future drift checks
@@ -55,6 +57,8 @@ func main() {
 	switch os.Args[1] {
 	case "scan":
 		err = cmdScan(os.Args[2:])
+	case "diff":
+		err = cmdDiff(os.Args[2:])
 	case "watch":
 		err = cmdWatch(os.Args[2:])
 	case "ui":
@@ -77,14 +81,19 @@ func main() {
 	}
 }
 
-func runScan(timeout time.Duration, passive, airbnb bool) baseline.Snapshot {
+func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snapshot {
+	if !passive && !noSweep {
+		discover.WarmARP(120 * time.Millisecond)
+	}
+
 	gw := discover.DetectGateway()
 	arpEntries := discover.ReadARP()
 
 	var mdnsMap map[string]*discover.MDNSRecord
 	var ssdpMap map[string]*discover.SSDPDevice
+	var onvifMap map[string]*discover.ONVIFDevice
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		mdnsMap = discover.QueryMDNS(timeout)
@@ -93,9 +102,12 @@ func runScan(timeout time.Duration, passive, airbnb bool) baseline.Snapshot {
 		defer wg.Done()
 		ssdpMap = discover.QuerySSDP(timeout)
 	}()
+	go func() {
+		defer wg.Done()
+		onvifMap = discover.QueryONVIF(timeout)
+	}()
 	wg.Wait()
 
-	// Merge any IP discovered via mDNS/SSDP even if absent from ARP cache.
 	arpByIP := make(map[string]discover.ARPEntry, len(arpEntries))
 	for _, e := range arpEntries {
 		arpByIP[e.IP] = e
@@ -106,6 +118,11 @@ func runScan(timeout time.Duration, passive, airbnb bool) baseline.Snapshot {
 		}
 	}
 	for ip := range ssdpMap {
+		if _, ok := arpByIP[ip]; !ok {
+			arpByIP[ip] = discover.ARPEntry{IP: ip, Vendor: oui.Info{Vendor: "Unknown", Hint: "unknown"}}
+		}
+	}
+	for ip := range onvifMap {
 		if _, ok := arpByIP[ip]; !ok {
 			arpByIP[ip] = discover.ARPEntry{IP: ip, Vendor: oui.Info{Vendor: "Unknown", Hint: "unknown"}}
 		}
@@ -130,12 +147,15 @@ func runScan(timeout time.Duration, passive, airbnb bool) baseline.Snapshot {
 				ports = probe.Host(addr, 350*time.Millisecond)
 				<-sem
 			}
-			devices[idx] = classify.Classify(arpByIP[addr], mdnsMap[addr], ssdpMap[addr], ports, gw, airbnb)
+			devices[idx] = classify.ClassifyFull(arpByIP[addr], mdnsMap[addr], ssdpMap[addr], onvifMap[addr], ports, gw, airbnb)
 		}(i, ip)
 	}
 	probeWG.Wait()
 
 	sort.Slice(devices, func(i, j int) bool {
+		if devices[i].RiskScore != devices[j].RiskScore {
+			return devices[i].RiskScore > devices[j].RiskScore
+		}
 		if devices[i].Risk != devices[j].Risk {
 			return riskRank(devices[i].Risk) > riskRank(devices[j].Risk)
 		}
@@ -151,11 +171,12 @@ func runScan(timeout time.Duration, passive, airbnb bool) baseline.Snapshot {
 
 func cmdScan(args []string) error {
 	fset := flag.NewFlagSet("scan", flag.ContinueOnError)
-	var airbnb, passive, asJSON, asMD bool
+	var airbnb, passive, noSweep, asJSON, asMD bool
 	var timeout time.Duration
 	var savePath string
 	fset.BoolVar(&airbnb, "airbnb", false, "escalate camera detections to HIGH risk")
-	fset.BoolVar(&passive, "passive", false, "skip TCP/HTTP/TLS probes")
+	fset.BoolVar(&passive, "passive", false, "skip sweep and TCP/HTTP/RTSP/TLS probes")
+	fset.BoolVar(&noSweep, "no-sweep", false, "skip /24 ARP warm-up sweep")
 	fset.BoolVar(&asJSON, "json", false, "output JSON")
 	fset.BoolVar(&asMD, "md", false, "output Markdown")
 	fset.DurationVar(&timeout, "timeout", 2*time.Second, "multicast discovery timeout")
@@ -164,7 +185,7 @@ func cmdScan(args []string) error {
 		return err
 	}
 
-	snap := runScan(timeout, passive, airbnb)
+	snap := runScan(timeout, passive, noSweep, airbnb)
 	if savePath != "" {
 		if err := baseline.Save(savePath, snap); err != nil {
 			return err
@@ -179,25 +200,81 @@ func cmdScan(args []string) error {
 	}
 	if asMD {
 		fmt.Printf("# airghost LAN privacy report\n\n- Gateway: `%s`\n- Devices: %d\n\n", snap.Gateway, len(snap.Devices))
-		fmt.Println("| IP | MAC | Vendor | Kind | Risk | Reasons |")
-		fmt.Println("| --- | --- | --- | --- | --- | --- |")
+		fmt.Println("| IP | MAC | Vendor | Kind | Risk | Score | Reasons |")
+		fmt.Println("| --- | --- | --- | --- | --- | ---: | --- |")
 		for _, d := range snap.Devices {
-			fmt.Printf("| %s | %s | %s | %s | %s | %s |\n", d.IP, d.MAC, d.Vendor, d.Kind, d.Risk, strings.Join(d.Reasons, "; "))
+			fmt.Printf("| %s | %s | %s | %s | %s | %d | %s |\n", d.IP, d.MAC, d.Vendor, d.Kind, d.Risk, d.RiskScore, strings.Join(d.Reasons, "; "))
 		}
 		return nil
 	}
 
 	fmt.Printf("airghost scan  (gateway: %s, %d devices, %d OUI prefixes)\n", snap.Gateway, len(snap.Devices), oui.PrefixCount())
-	fmt.Printf("%-15s %-17s %-20s %-13s %-6s %s\n", "IP", "MAC", "VENDOR", "KIND", "RISK", "FLAGS")
-	for _, d := range snap.Devices {
-		flag := "-"
-		if len(d.Reasons) > 0 {
-			flag = d.Reasons[0]
+	if airbnb {
+		highCams := 0
+		for _, d := range snap.Devices {
+			if d.Kind == "camera" && d.Risk == "high" {
+				highCams++
+			}
 		}
-		fmt.Printf("%-15s %-17s %-20s %-13s %-6s %s\n",
-			d.IP, d.MAC, trunc(d.Vendor, 20), d.Kind, d.Risk, flag)
+		if highCams > 0 {
+			fmt.Printf("airbnb verdict: WARN - %d camera/video device(s) flagged\n", highCams)
+		} else {
+			fmt.Printf("airbnb verdict: CLEAR - no camera or RTSP/ONVIF device detected\n")
+		}
+	}
+	fmt.Printf("%-15s %-17s %-20s %-13s %-5s %-6s %s\n", "IP", "MAC", "VENDOR", "KIND", "SCORE", "RISK", "FLAGS")
+	for _, d := range snap.Devices {
+		flagText := "-"
+		if len(d.Reasons) > 0 {
+			flagText = d.Reasons[0]
+		}
+		fmt.Printf("%-15s %-17s %-20s %-13s %-5d %-6s %s\n",
+			d.IP, d.MAC, trunc(d.Vendor, 20), d.Kind, d.RiskScore, d.Risk, flagText)
 	}
 	return nil
+}
+
+func cmdDiff(args []string) error {
+	fset := flag.NewFlagSet("diff", flag.ContinueOnError)
+	var asJSON bool
+	fset.BoolVar(&asJSON, "json", false, "output JSON diff")
+	if err := fset.Parse(args); err != nil {
+		return err
+	}
+	if fset.NArg() != 2 {
+		return errors.New("usage: airghost diff [--json] <old-baseline.json> <new-baseline.json>")
+	}
+	oldSnap, err := baseline.Load(fset.Arg(0))
+	if err != nil {
+		return err
+	}
+	newSnap, err := baseline.Load(fset.Arg(1))
+	if err != nil {
+		return err
+	}
+	diff := baseline.Compare(oldSnap, newSnap)
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(diff)
+	}
+	printDiff(diff)
+	return nil
+}
+
+func printDiff(diff baseline.Diff) {
+	if diff.GatewaySpoofed {
+		fmt.Printf("[arp-spoof]  gateway MAC changed: %s -> %s\n", diff.GatewayMACOld, diff.GatewayMACNew)
+	}
+	for _, d := range diff.NewDevices {
+		fmt.Printf("[new-device] %s (%s, %s, kind=%s, risk=%s, score=%d)\n", d.IP, d.MAC, d.Vendor, d.Kind, d.Risk, d.RiskScore)
+	}
+	for _, d := range diff.GoneDevices {
+		fmt.Printf("[gone]       %s (%s, %s)\n", d.IP, d.MAC, d.Vendor)
+	}
+	for _, pc := range diff.NewPorts {
+		fmt.Printf("[new-port]   %s (%s) opened tcp/%d\n", pc.IP, pc.Key, pc.Port)
+	}
 }
 
 func cmdWatch(args []string) error {
@@ -220,7 +297,7 @@ func cmdWatch(args []string) error {
 		}
 	}
 	if len(prev.Devices) == 0 {
-		prev = runScan(1500*time.Millisecond, passive, true)
+		prev = runScan(1500*time.Millisecond, passive, true, true)
 		fmt.Fprintf(os.Stderr, "airghost watch: baseline captured (%d devices), polling every %s\n", len(prev.Devices), interval)
 	}
 
@@ -234,17 +311,8 @@ func cmdWatch(args []string) error {
 		case <-sigCh:
 			return nil
 		case <-ticker.C:
-			cur := runScan(1500*time.Millisecond, passive, true)
-			diff := baseline.Compare(prev, cur)
-			for _, d := range diff.NewDevices {
-				fmt.Printf("[new-device] %s (%s, %s, kind=%s, risk=%s)\n", d.IP, d.MAC, d.Vendor, d.Kind, d.Risk)
-			}
-			for _, d := range diff.GoneDevices {
-				fmt.Printf("[gone]       %s (%s, %s)\n", d.IP, d.MAC, d.Vendor)
-			}
-			for _, pc := range diff.NewPorts {
-				fmt.Printf("[new-port]   %s (%s) opened tcp/%d\n", pc.IP, pc.Key, pc.Port)
-			}
+			cur := runScan(1500*time.Millisecond, passive, true, true)
+			printDiff(baseline.Compare(prev, cur))
 			prev = cur
 		}
 	}
@@ -255,13 +323,13 @@ func cmdUI(args []string) error {
 	var listen string
 	var passive, airbnb bool
 	fset.StringVar(&listen, "listen", "127.0.0.1:7878", "listen address")
-	fset.BoolVar(&passive, "passive", false, "skip TCP/HTTP/TLS probes")
+	fset.BoolVar(&passive, "passive", false, "skip sweep and TCP/HTTP/RTSP/TLS probes")
 	fset.BoolVar(&airbnb, "airbnb", true, "escalate camera detections to HIGH risk")
 	if err := fset.Parse(args); err != nil {
 		return err
 	}
 	h := ui.NewHandler(func() baseline.Snapshot {
-		return runScan(1500*time.Millisecond, passive, airbnb)
+		return runScan(1500*time.Millisecond, passive, false, airbnb)
 	})
 	fmt.Fprintf(os.Stderr, "airghost: topology map running at http://%s\n", listen)
 	return http.ListenAndServe(listen, h)
@@ -285,50 +353,57 @@ func cmdTest() error {
 		return errors.New("oui hikvision lookup failed")
 	}
 
-	// 2. ARP parsers.
+	// 2. ARP parsers + ONVIF WS-Discovery parser + SSRF guard.
 	if len(discover.ParseDarwinARP([]byte("? (192.168.1.1) at 14:cc:20:01:02:03 on en0\n"))) != 1 {
 		return errors.New("darwin arp parser failed")
 	}
 	if len(discover.ParseLinuxARP([]byte("IP HW Flags HWaddr Mask Dev\n192.168.1.5 0x1 0x2 00:12:12:11:22:33 * wlan0\n"))) != 1 {
 		return errors.New("linux arp parser failed")
 	}
-
-	// 3. SSDP SSRF guard.
+	onvif := discover.ParseONVIFProbeMatch("192.168.1.50", []byte(`<d:ProbeMatch><d:XAddrs>http://192.168.1.50/onvif/device_service</d:XAddrs><d:Scopes>onvif://www.onvif.org/name/Porch%20Cam onvif://www.onvif.org/hardware/IPC-T1</d:Scopes></d:ProbeMatch>`))
+	if onvif == nil || onvif.Name != "Porch Cam" || onvif.Hardware != "IPC-T1" {
+		return errors.New("onvif probe match parser failed")
+	}
 	if discover.IsSafeLocalURL("http://169.254.169.254/latest/meta-data/") {
 		return errors.New("ssdp ssrf guard failed")
 	}
 
-	// 4. Classifier + airbnb camera escalation.
-	dev := classify.Classify(
+	// 3. Classifier + ONVIF/RTSP confidence scoring.
+	dev := classify.ClassifyFull(
 		discover.ARPEntry{IP: "192.168.1.50", MAC: "00:12:12:AA:BB:CC", Vendor: oui.Lookup("00:12:12:AA:BB:CC")},
-		nil, nil, []probe.PortInfo{{Port: 554, Service: "rtsp"}}, "192.168.1.1", true,
+		nil, nil, onvif, []probe.PortInfo{{Port: 554, Service: "rtsp", Banner: "RTSP/1.0 200 OK"}}, "192.168.1.1", true,
 	)
-	if dev.Kind != "camera" || dev.Risk != "high" {
-		return errors.New("airbnb camera classifier failed")
+	if dev.Kind != "camera" || dev.Risk != "high" || dev.Confidence != "high" || dev.RiskScore < 90 {
+		return fmt.Errorf("airbnb camera classifier failed: %+v", dev)
 	}
 
-	// 5. Baseline diff.
+	// 4. Baseline diff + gateway ARP spoof detection.
 	diff := baseline.Compare(
-		baseline.Snapshot{Devices: nil},
-		baseline.Snapshot{Devices: []classify.Device{dev}},
+		baseline.Snapshot{Gateway: "192.168.1.1", Devices: []classify.Device{{IP: "192.168.1.1", MAC: "14:CC:20:01:02:03", IsGateway: true}}},
+		baseline.Snapshot{Gateway: "192.168.1.1", Devices: []classify.Device{{IP: "192.168.1.1", MAC: "AA:BB:CC:DD:EE:FF", IsGateway: true}, dev}},
 	)
-	if len(diff.NewDevices) != 1 {
-		return errors.New("baseline diff failed")
+	if !diff.GatewaySpoofed || len(diff.NewDevices) < 1 {
+		return fmt.Errorf("baseline diff/arp-spoof detection failed: %+v", diff)
 	}
 
-	// 6. Embedded UI endpoint.
+	// 5. Embedded UI endpoints.
 	h := ui.NewHandler(func() baseline.Snapshot { return baseline.Snapshot{Devices: []classify.Device{dev}} })
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/scan", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Hikvision") {
 		return errors.New("ui endpoint check failed")
 	}
+	recMD := httptest.NewRecorder()
+	h.ServeHTTP(recMD, httptest.NewRequest(http.MethodGet, "/api/scan.md", nil))
+	if recMD.Code != http.StatusOK || !strings.Contains(recMD.Body.String(), "Hikvision") {
+		return errors.New("ui markdown endpoint check failed")
+	}
 
 	fmt.Printf("ok  oui: %d vendor prefixes verified\n", oui.PrefixCount())
-	fmt.Printf("ok  discover: darwin/linux ARP parsers and SSDP SSRF guard verified\n")
-	fmt.Printf("ok  classify: camera OUI + RTSP escalated to HIGH in --airbnb mode\n")
-	fmt.Printf("ok  baseline: snapshot diff verified\n")
-	fmt.Printf("ok  ui: embedded radial topology dashboard verified\n")
+	fmt.Printf("ok  discover: ARP parsers, ONVIF WS-Discovery, and SSDP SSRF guard verified\n")
+	fmt.Printf("ok  classify: camera OUI + ONVIF + RTSP banner scored %d/100 (HIGH, conf=%s)\n", dev.RiskScore, dev.Confidence)
+	fmt.Printf("ok  baseline: snapshot diff and gateway ARP-spoof detection verified\n")
+	fmt.Printf("ok  ui: embedded radial topology dashboard, /api/scan, and /api/scan.md verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))
 	return nil
 }

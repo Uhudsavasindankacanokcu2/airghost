@@ -10,28 +10,37 @@ import (
 
 // Device represents one enriched LAN host after discovery and classification.
 type Device struct {
-	IP           string           `json:"ip"`
-	MAC          string           `json:"mac,omitempty"`
-	Vendor       string           `json:"vendor"`
-	Hostname     string           `json:"hostname,omitempty"`
-	FriendlyName string           `json:"friendly_name,omitempty"`
-	Model        string           `json:"model,omitempty"`
-	Kind         string           `json:"kind"` // camera, smart_tv, smart_speaker, iot_sensor, router, nas, printer, workstation, mobile, unknown
-	IsGateway    bool             `json:"is_gateway,omitempty"`
-	Services     []string         `json:"services,omitempty"`
-	TXT          []string         `json:"txt,omitempty"`
-	Ports        []probe.PortInfo `json:"ports,omitempty"`
-	Risk         string           `json:"risk"` // low, medium, high
-	Reasons      []string         `json:"reasons,omitempty"`
+	IP           string                `json:"ip"`
+	MAC          string                `json:"mac,omitempty"`
+	Vendor       string                `json:"vendor"`
+	Hostname     string                `json:"hostname,omitempty"`
+	FriendlyName string                `json:"friendly_name,omitempty"`
+	Model        string                `json:"model,omitempty"`
+	Kind         string                `json:"kind"` // camera, smart_tv, smart_speaker, iot_sensor, router, nas, printer, workstation, mobile, unknown
+	IsGateway    bool                  `json:"is_gateway,omitempty"`
+	Services     []string              `json:"services,omitempty"`
+	TXT          []string              `json:"txt,omitempty"`
+	ONVIF        *discover.ONVIFDevice `json:"onvif,omitempty"`
+	Ports        []probe.PortInfo      `json:"ports,omitempty"`
+	Risk         string                `json:"risk"`       // low, medium, high
+	RiskScore    int                   `json:"risk_score"` // 0..100
+	Confidence   string                `json:"confidence"` // low, medium, high
+	Reasons      []string              `json:"reasons,omitempty"`
 }
 
 var cameraKeywords = []string{
 	"camera", "ipcam", "ipc-", "nvr", "dvr", "rtsp", "onvif", "webcam",
 	"hikvision", "dahua", "reolink", "wyze", "foscam", "amcrest", "ezviz", "arlo", "eufy", "ring",
+	"uniview", "lorex", "swann", "blink", "hanwha", "vivotek", "mobotix", "pelco",
 }
 
-// Classify assigns a deterministic device Kind, Risk, and explainable Reasons.
+// Classify assigns a deterministic device Kind, Risk, RiskScore, Confidence, and explainable Reasons.
 func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.SSDPDevice, ports []probe.PortInfo, gatewayIP string, airbnbMode bool) Device {
+	return ClassifyFull(arp, mdns, ssdp, nil, ports, gatewayIP, airbnbMode)
+}
+
+// ClassifyFull enriches classification with optional WS-Discovery ONVIF metadata.
+func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.SSDPDevice, onvif *discover.ONVIFDevice, ports []probe.PortInfo, gatewayIP string, airbnbMode bool) Device {
 	vendor := arp.Vendor
 	if vendor.Vendor == "" && arp.MAC != "" {
 		vendor = oui.Lookup(arp.MAC)
@@ -42,12 +51,14 @@ func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.S
 	}
 
 	dev := Device{
-		IP:        arp.IP,
-		MAC:       arp.MAC,
-		Vendor:    vendor.Vendor,
-		IsGateway: gatewayIP != "" && arp.IP == gatewayIP,
-		Ports:     ports,
-		Risk:      "low",
+		IP:         arp.IP,
+		MAC:        arp.MAC,
+		Vendor:     vendor.Vendor,
+		IsGateway:  gatewayIP != "" && arp.IP == gatewayIP,
+		ONVIF:      onvif,
+		Ports:      ports,
+		Risk:       "low",
+		Confidence: "low",
 	}
 
 	if mdns != nil {
@@ -62,35 +73,55 @@ func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.S
 			dev.Vendor = ssdp.Manufacturer
 		}
 	}
+	if onvif != nil {
+		if dev.FriendlyName == "" && onvif.Name != "" {
+			dev.FriendlyName = onvif.Name
+		}
+		if dev.Model == "" && onvif.Hardware != "" {
+			dev.Model = onvif.Hardware
+		}
+	}
 
-	// Build lowercase corpus across all gathered identity fields.
 	var parts []string
 	parts = append(parts, dev.Vendor, dev.Hostname, dev.FriendlyName, dev.Model)
 	parts = append(parts, dev.Services...)
 	parts = append(parts, dev.TXT...)
+	if onvif != nil {
+		parts = append(parts, onvif.Types, onvif.Name, onvif.Hardware)
+		parts = append(parts, onvif.Scopes...)
+	}
 	for _, p := range ports {
-		parts = append(parts, p.Title, p.Server, p.TLSCN)
+		parts = append(parts, p.Title, p.Server, p.Banner, p.TLSCN, p.AuthRealm)
 	}
 	corpus := strings.ToLower(strings.Join(parts, " "))
 
 	hasRTSP := false
+	hasRTSPBanner := false
 	hasTelnet := false
 	hasADB := false
 	hasMQTT := false
+	hasCamSDK := false
+	hasHA := false
 	for _, p := range ports {
 		switch p.Port {
 		case 554, 8554:
 			hasRTSP = true
-		case 23:
+			if strings.Contains(strings.ToUpper(p.Banner), "RTSP/") {
+				hasRTSPBanner = true
+			}
+		case 23, 2323:
 			hasTelnet = true
 		case 5555:
 			hasADB = true
 		case 1883:
 			hasMQTT = true
+		case 8000, 37777:
+			hasCamSDK = true
+		case 8123:
+			hasHA = true
 		}
 	}
 
-	// Kind classification.
 	hasCamKeyword := false
 	for _, kw := range cameraKeywords {
 		if strings.Contains(corpus, kw) {
@@ -98,11 +129,12 @@ func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.S
 			break
 		}
 	}
+	hasONVIF := onvif != nil || hasService(dev.Services, "_onvif") || hasService(dev.Services, "_axis-video")
 
 	switch {
 	case dev.IsGateway:
 		dev.Kind = "router"
-	case vendor.Hint == "camera" || hasRTSP || hasCamKeyword:
+	case vendor.Hint == "camera" || hasRTSP || hasONVIF || hasCamSDK || hasCamKeyword:
 		dev.Kind = "camera"
 	case vendor.Hint == "nas":
 		dev.Kind = "nas"
@@ -112,7 +144,7 @@ func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.S
 		dev.Kind = "smart_tv"
 	case vendor.Hint == "audio":
 		dev.Kind = "smart_speaker"
-	case vendor.Hint == "iot" || hasMQTT || hasService(dev.Services, "_hap"):
+	case vendor.Hint == "iot" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit"):
 		dev.Kind = "iot_sensor"
 	case vendor.Hint == "network":
 		dev.Kind = "router"
@@ -124,9 +156,13 @@ func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.S
 		dev.Kind = "unknown"
 	}
 
-	// Explainable risk flags.
-	addRisk := func(level, reason string) {
+	// Risk score & explainable reasons.
+	score := 0
+	signals := 0
+	addRisk := func(level string, pts int, reason string) {
 		dev.Reasons = append(dev.Reasons, reason)
+		score += pts
+		signals++
 		if riskRank(level) > riskRank(dev.Risk) {
 			dev.Risk = level
 		}
@@ -134,29 +170,56 @@ func Classify(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discover.S
 
 	if vendor.Hint == "camera" {
 		if airbnbMode {
-			addRisk("high", "camera hardware vendor OUI ("+vendor.Vendor+")")
+			addRisk("high", 45, "camera hardware vendor OUI ("+vendor.Vendor+")")
 		} else {
-			addRisk("medium", "camera hardware vendor OUI ("+vendor.Vendor+")")
+			addRisk("medium", 35, "camera hardware vendor OUI ("+vendor.Vendor+")")
 		}
 	}
-	if hasRTSP {
-		addRisk("high", "RTSP video streaming port open (554/8554)")
+	if hasONVIF {
+		addRisk("high", 45, "ONVIF WS-Discovery camera/NVR responded")
+		signals++
 	}
-	if hasCamKeyword && vendor.Hint != "camera" {
+	if hasRTSP {
+		pts := 40
+		msg := "RTSP video streaming port open (554/8554)"
+		if hasRTSPBanner {
+			pts = 50
+			msg = "confirmed RTSP video server responding (554/8554)"
+			signals++
+		}
+		addRisk("high", pts, msg)
+	}
+	if hasCamSDK {
+		addRisk("high", 35, "proprietary camera SDK port open (8000/37777)")
+	}
+	if hasCamKeyword && vendor.Hint != "camera" && !hasONVIF {
 		if airbnbMode {
-			addRisk("high", "camera-related service/title/certificate detected")
+			addRisk("high", 30, "camera-related service/title/certificate detected")
 		} else {
-			addRisk("medium", "camera-related service/title/certificate detected")
+			addRisk("medium", 25, "camera-related service/title/certificate detected")
 		}
 	}
 	if hasTelnet {
-		addRisk("high", "plaintext Telnet port 23 exposed")
+		addRisk("high", 35, "plaintext Telnet port exposed (23/2323)")
 	}
 	if hasADB {
-		addRisk("high", "Android Debug Bridge (ADB) port 5555 exposed")
+		addRisk("high", 35, "Android Debug Bridge (ADB) port 5555 exposed")
 	}
 	if hasMQTT {
-		addRisk("medium", "unencrypted MQTT broker port 1883 exposed")
+		addRisk("medium", 20, "unencrypted MQTT broker port 1883 exposed")
+	}
+
+	if score > 100 {
+		score = 100
+	}
+	dev.RiskScore = score
+	switch {
+	case signals >= 2:
+		dev.Confidence = "high"
+	case signals == 1:
+		dev.Confidence = "medium"
+	default:
+		dev.Confidence = "low"
 	}
 
 	return dev
