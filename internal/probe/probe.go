@@ -21,6 +21,7 @@ type PortInfo struct {
 	Title      string `json:"title,omitempty"`
 	Server     string `json:"server,omitempty"`
 	AuthRealm  string `json:"auth_realm,omitempty"`
+	RTSPAuth   string `json:"rtsp_auth,omitempty"` // "unauthenticated" or "required"
 	TLSCN      string `json:"tls_cn,omitempty"`
 	TLSIssuer  string `json:"tls_issuer,omitempty"`
 	SelfSigned bool   `json:"self_signed,omitempty"`
@@ -104,6 +105,7 @@ func probePort(ip string, port int, svc string, timeout time.Duration) (PortInfo
 		}
 	case 554, 8554:
 		fillRTSPOptions(conn, ip, port, &info)
+		fillRTSPDescribe(ip, port, timeout, &info)
 	case 80, 5000, 8080, 8123:
 		fillHTTPInfo(ip, port, false, timeout, &info)
 	case 443, 8443:
@@ -137,6 +139,50 @@ func fillRTSPOptions(conn net.Conn, ip string, port int, info *PortInfo) {
 	}
 	if len(parts) > 0 {
 		info.Banner = strings.Join(parts, " | ")
+	}
+}
+
+func fillRTSPDescribe(ip string, port int, timeout time.Duration, info *PortInfo) {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)), timeout)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	req := fmt.Sprintf("DESCRIBE rtsp://%s:%d/ RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: airghost/1.2\r\n\r\n", ip, port)
+	if _, err := conn.Write([]byte(req)); err != nil {
+		return
+	}
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil {
+		return
+	}
+	statusLine = strings.TrimSpace(statusLine)
+	upper := strings.ToUpper(statusLine)
+	var bodyBuf strings.Builder
+	for i := 0; i < 20; i++ {
+		line, rerr := br.ReadString('\n')
+		if rerr != nil {
+			break
+		}
+		trimmed := strings.TrimSpace(line)
+		low := strings.ToLower(trimmed)
+		if strings.HasPrefix(low, "www-authenticate:") && info.AuthRealm == "" {
+			wa := strings.TrimSpace(trimmed[len("www-authenticate:"):])
+			if m := realmRe.FindStringSubmatch(wa); len(m) == 2 {
+				info.AuthRealm = m[1]
+			} else {
+				info.AuthRealm = wa
+			}
+		}
+		bodyBuf.WriteString(low)
+		bodyBuf.WriteByte('\n')
+	}
+	if strings.Contains(upper, " 401") || strings.Contains(upper, " 403") {
+		info.RTSPAuth = "required"
+	} else if strings.Contains(upper, " 200") || (strings.Contains(bodyBuf.String(), "v=0") && strings.Contains(bodyBuf.String(), "m=video")) {
+		info.RTSPAuth = "unauthenticated"
 	}
 }
 

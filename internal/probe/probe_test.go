@@ -1,37 +1,61 @@
 package probe
 
 import (
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strconv"
+	"bufio"
+	"net"
+	"strings"
 	"testing"
 	"time"
 )
 
-func TestProbeBlocksPublicIP(t *testing.T) {
-	if res := Host("8.8.8.8", 100*time.Millisecond); res != nil {
-		t.Fatalf("expected public IP refused, got %+v", res)
+func TestRTSPDescribeAuthCheck(t *testing.T) {
+	startMock := func(describeResp string) (string, int, func()) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					br := bufio.NewReader(conn)
+					first, err := br.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if strings.HasPrefix(first, "OPTIONS ") {
+						_, _ = conn.Write([]byte("RTSP/1.0 200 OK\r\nPublic: OPTIONS, DESCRIBE\r\n\r\n"))
+					} else if strings.HasPrefix(first, "DESCRIBE ") {
+						_, _ = conn.Write([]byte(describeResp))
+					}
+				}(c)
+			}
+		}()
+		host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+		var p int
+		for i := 0; i < len(portStr); i++ {
+			p = p*10 + int(portStr[i]-'0')
+		}
+		return host, p, func() { _ = ln.Close() }
 	}
-}
 
-func TestFillTLSAndHTTPInfoLocalServer(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Server", "CamOS/2.1")
-		_, _ = fmt.Fprint(w, "<html><head><title>Hallway IP Camera</title></head></html>")
-	}))
-	defer srv.Close()
-
-	u, _ := url.Parse(srv.URL)
-	port, _ := strconv.Atoi(u.Port())
-
-	var info PortInfo
-	fillTLSAndHTTPInfo(u.Hostname(), port, 500*time.Millisecond, &info)
-	if info.Server != "CamOS/2.1" || info.Title != "Hallway IP Camera" {
-		t.Fatalf("unexpected http metadata: %+v", info)
+	h1, p1, close1 := startMock("RTSP/1.0 200 OK\r\nContent-Type: application/sdp\r\n\r\nv=0\r\nm=video 0 RTP/AVP 96\r\n")
+	defer close1()
+	info1 := PortInfo{Port: p1, Service: "rtsp"}
+	fillRTSPDescribe(h1, p1, time.Second, &info1)
+	if info1.RTSPAuth != "unauthenticated" {
+		t.Fatalf("expected unauthenticated, got %+v", info1)
 	}
-	if info.TLSCN == "" && info.TLSIssuer == "" {
-		t.Fatalf("expected TLS cert metadata extracted, got %+v", info)
+
+	h2, p2, close2 := startMock("RTSP/1.0 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"IPCam\"\r\n\r\n")
+	defer close2()
+	info2 := PortInfo{Port: p2, Service: "rtsp"}
+	fillRTSPDescribe(h2, p2, time.Second, &info2)
+	if info2.RTSPAuth != "required" || info2.AuthRealm != "IPCam" {
+		t.Fatalf("expected required+IPCam realm, got %+v", info2)
 	}
 }

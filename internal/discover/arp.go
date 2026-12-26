@@ -29,11 +29,67 @@ func ReadARP() []ARPEntry {
 			return ParseLinuxARP(raw)
 		}
 	}
-	out, err := exec.Command("arp", "-an").Output()
-	if err != nil {
-		return nil
+	for _, bin := range []string{"arp", "/usr/sbin/arp", "/sbin/arp"} {
+		if out, err := exec.Command(bin, "-an").Output(); err == nil && len(out) > 0 {
+			return ParseDarwinARP(out)
+		}
 	}
-	return ParseDarwinARP(out)
+	return nil
+}
+
+// ReadNDP returns IPv6 neighbor entries mapped to normalized MAC addresses.
+func ReadNDP() map[string]string {
+	out := make(map[string]string)
+	if runtime.GOOS == "linux" {
+		if raw, err := exec.Command("ip", "-6", "neigh").Output(); err == nil {
+			return ParseLinuxNDP(raw)
+		}
+		return out
+	}
+	for _, bin := range []string{"ndp", "/usr/sbin/ndp"} {
+		if raw, err := exec.Command(bin, "-an").Output(); err == nil && len(raw) > 0 {
+			return ParseDarwinNDP(raw)
+		}
+	}
+	return out
+}
+
+// ParseDarwinNDP parses macOS/BSD `ndp -an` lines into IP -> MAC map.
+func ParseDarwinNDP(raw []byte) map[string]string {
+	out := make(map[string]string)
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 2 || fields[1] == "(incomplete)" {
+			continue
+		}
+		if strings.Contains(fields[0], ":") && strings.Contains(fields[1], ":") {
+			mac := oui.NormalizeMAC(fields[1])
+			if len(mac) == 17 && mac != "FF:FF:FF:FF:FF:FF" {
+				out[fields[0]] = mac
+			}
+		}
+	}
+	return out
+}
+
+// ParseLinuxNDP parses Linux `ip -6 neigh` lines into IP -> MAC map.
+func ParseLinuxNDP(raw []byte) map[string]string {
+	out := make(map[string]string)
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "lladdr" {
+				mac := oui.NormalizeMAC(fields[i+1])
+				if len(mac) == 17 && mac != "FF:FF:FF:FF:FF:FF" {
+					out[fields[0]] = mac
+				}
+				break
+			}
+		}
+	}
+	return out
 }
 
 // ParseDarwinARP parses BSD/macOS `arp -an` output.
@@ -101,12 +157,14 @@ func ParseLinuxARP(raw []byte) []ARPEntry {
 func DetectGateway() string {
 	switch runtime.GOOS {
 	case "darwin":
-		if out, err := exec.Command("route", "-n", "get", "default").Output(); err == nil {
-			sc := bufio.NewScanner(bytes.NewReader(out))
-			for sc.Scan() {
-				line := strings.TrimSpace(sc.Text())
-				if strings.HasPrefix(line, "gateway:") {
-					return strings.TrimSpace(strings.TrimPrefix(line, "gateway:"))
+		for _, bin := range []string{"route", "/sbin/route", "/usr/sbin/route"} {
+			if out, err := exec.Command(bin, "-n", "get", "default").Output(); err == nil && len(out) > 0 {
+				sc := bufio.NewScanner(bytes.NewReader(out))
+				for sc.Scan() {
+					line := strings.TrimSpace(sc.Text())
+					if strings.HasPrefix(line, "gateway:") {
+						return strings.TrimSpace(strings.TrimPrefix(line, "gateway:"))
+					}
 				}
 			}
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/Uhudsavasindankacanokcu2/airghost/internal/discover"
 	"github.com/Uhudsavasindankacanokcu2/airghost/internal/oui"
 	"github.com/Uhudsavasindankacanokcu2/airghost/internal/probe"
+	"github.com/Uhudsavasindankacanokcu2/airghost/internal/report"
 	"github.com/Uhudsavasindankacanokcu2/airghost/internal/ui"
 )
 
@@ -45,6 +46,7 @@ Scan flags:
   --no-sweep                         Skip /24 kernel ARP cache warm-up during active scans
   --timeout 2s                       Discovery multicast wait timeout
   --json / --md                      Structured output format
+  --html <path>                      Write standalone zero-CDN HTML privacy report
   --save-baseline <path>             Persist baseline JSON for future drift checks
 `
 
@@ -92,8 +94,9 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 	var mdnsMap map[string]*discover.MDNSRecord
 	var ssdpMap map[string]*discover.SSDPDevice
 	var onvifMap map[string]*discover.ONVIFDevice
+	var tuyaMap map[string]*discover.TuyaDevice
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		mdnsMap = discover.QueryMDNS(timeout)
@@ -106,7 +109,16 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 		defer wg.Done()
 		onvifMap = discover.QueryONVIF(timeout)
 	}()
+	go func() {
+		defer wg.Done()
+		tuyaMap = discover.ListenTuya(timeout)
+	}()
 	wg.Wait()
+
+	var portMappings []discover.PortMapping
+	if len(ssdpMap) > 0 {
+		portMappings = discover.AuditIGDPortMappings(ssdpMap, gw)
+	}
 
 	arpByIP := make(map[string]discover.ARPEntry, len(arpEntries))
 	for _, e := range arpEntries {
@@ -127,6 +139,11 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 			arpByIP[ip] = discover.ARPEntry{IP: ip, Vendor: oui.Info{Vendor: "Unknown", Hint: "unknown"}}
 		}
 	}
+	for ip := range tuyaMap {
+		if _, ok := arpByIP[ip]; !ok {
+			arpByIP[ip] = discover.ARPEntry{IP: ip, Vendor: oui.Info{Vendor: "Tuya", Hint: "iot"}}
+		}
+	}
 
 	ips := make([]string, 0, len(arpByIP))
 	for ip := range arpByIP {
@@ -142,12 +159,48 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 		go func(idx int, addr string) {
 			defer probeWG.Done()
 			var ports []probe.PortInfo
+			entry := arpByIP[addr]
+			var nb *discover.NetBIOSInfo
 			if !passive {
 				sem <- struct{}{}
 				ports = probe.Host(addr, 350*time.Millisecond)
+				nb = discover.QueryNetBIOS(addr, 250*time.Millisecond)
 				<-sem
 			}
-			devices[idx] = classify.ClassifyFull(arpByIP[addr], mdnsMap[addr], ssdpMap[addr], onvifMap[addr], ports, gw, airbnb)
+			if nb != nil && entry.MAC == "" && nb.MAC != "" {
+				entry.MAC = nb.MAC
+				entry.Vendor = oui.Lookup(nb.MAC)
+			}
+			dev := classify.ClassifyFull(entry, mdnsMap[addr], ssdpMap[addr], onvifMap[addr], ports, gw, airbnb)
+			if nb != nil && dev.Hostname == "" && nb.Hostname != "" {
+				dev.Hostname = nb.Hostname
+			}
+			if td := tuyaMap[addr]; td != nil {
+				dev.Tuya = td
+				if dev.Vendor == "Unknown" {
+					dev.Vendor = "Tuya"
+				}
+				if dev.Kind == "unknown" {
+					dev.Kind = "iot_sensor"
+				}
+				msg := "Tuya local UDP beacon detected"
+				if td.ProductKey != "" {
+					msg += " (productKey=" + td.ProductKey + ")"
+				}
+				dev.Reasons = append(dev.Reasons, msg)
+				if airbnb {
+					dev.Risk = "high"
+					if dev.RiskScore < 55 {
+						dev.RiskScore = 55
+					}
+				} else if dev.Risk == "low" {
+					dev.Risk = "medium"
+					if dev.RiskScore < 30 {
+						dev.RiskScore = 30
+					}
+				}
+			}
+			devices[idx] = dev
 		}(i, ip)
 	}
 	probeWG.Wait()
@@ -163,9 +216,10 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 	})
 
 	return baseline.Snapshot{
-		Timestamp: time.Now().UTC(),
-		Gateway:   gw,
-		Devices:   devices,
+		Timestamp:    time.Now().UTC(),
+		Gateway:      gw,
+		Devices:      devices,
+		PortMappings: portMappings,
 	}
 }
 
@@ -173,12 +227,13 @@ func cmdScan(args []string) error {
 	fset := flag.NewFlagSet("scan", flag.ContinueOnError)
 	var airbnb, passive, noSweep, asJSON, asMD bool
 	var timeout time.Duration
-	var savePath string
+	var savePath, htmlPath string
 	fset.BoolVar(&airbnb, "airbnb", false, "escalate camera detections to HIGH risk")
-	fset.BoolVar(&passive, "passive", false, "skip sweep and TCP/HTTP/RTSP/TLS probes")
+	fset.BoolVar(&passive, "passive", false, "skip sweep and TCP/HTTP/RTSP/TLS/NetBIOS probes")
 	fset.BoolVar(&noSweep, "no-sweep", false, "skip /24 ARP warm-up sweep")
 	fset.BoolVar(&asJSON, "json", false, "output JSON")
 	fset.BoolVar(&asMD, "md", false, "output Markdown")
+	fset.StringVar(&htmlPath, "html", "", "write standalone zero-CDN HTML report to path")
 	fset.DurationVar(&timeout, "timeout", 2*time.Second, "multicast discovery timeout")
 	fset.StringVar(&savePath, "save-baseline", "", "save snapshot JSON to path")
 	if err := fset.Parse(args); err != nil {
@@ -191,6 +246,12 @@ func cmdScan(args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "airghost: baseline saved to %s (%d devices)\n", savePath, len(snap.Devices))
+	}
+	if htmlPath != "" {
+		if err := os.WriteFile(htmlPath, []byte(report.RenderHTML(snap, airbnb)), 0o600); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "airghost: HTML report written to %s\n", htmlPath)
 	}
 
 	if asJSON {
@@ -230,6 +291,13 @@ func cmdScan(args []string) error {
 		}
 		fmt.Printf("%-15s %-17s %-20s %-13s %-5d %-6s %s\n",
 			d.IP, d.MAC, trunc(d.Vendor, 20), d.Kind, d.RiskScore, d.Risk, flagText)
+	}
+	if len(snap.PortMappings) > 0 {
+		fmt.Printf("\nUPnP IGD router port-forwards (%d):\n", len(snap.PortMappings))
+		for _, pm := range snap.PortMappings {
+			fmt.Printf("  %-4s %-5d -> %s:%d  (%s, enabled=%v)\n",
+				pm.Protocol, pm.ExternalPort, pm.InternalClient, pm.InternalPort, pm.Description, pm.Enabled)
+		}
 	}
 	return nil
 }

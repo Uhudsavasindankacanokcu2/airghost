@@ -21,6 +21,7 @@ type Device struct {
 	Services     []string              `json:"services,omitempty"`
 	TXT          []string              `json:"txt,omitempty"`
 	ONVIF        *discover.ONVIFDevice `json:"onvif,omitempty"`
+	Tuya         *discover.TuyaDevice  `json:"tuya,omitempty"`
 	Ports        []probe.PortInfo      `json:"ports,omitempty"`
 	Risk         string                `json:"risk"`       // low, medium, high
 	RiskScore    int                   `json:"risk_score"` // 0..100
@@ -65,6 +66,38 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		dev.Hostname = mdns.Hostname
 		dev.Services = mdns.Services
 		dev.TXT = mdns.TXT
+		for _, kv := range mdns.TXT {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			kl := strings.ToLower(strings.TrimSpace(k))
+			val := strings.TrimSpace(v)
+			if val == "" {
+				continue
+			}
+			if dev.MAC == "" && kl == "deviceid" {
+				norm := oui.NormalizeMAC(val)
+				if len(norm) == 17 {
+					dev.MAC = norm
+					if dev.Vendor == "Unknown" {
+						vendor = oui.Lookup(norm)
+						dev.Vendor = vendor.Vendor
+					}
+				}
+			} else if dev.Model == "" && (kl == "model" || kl == "md") {
+				dev.Model = val
+			}
+		}
+		if (dev.Vendor == "Unknown" || dev.Vendor == "Private / Randomized MAC") &&
+			(strings.HasPrefix(dev.Model, "Mac") ||
+				strings.HasPrefix(dev.Model, "iPhone") ||
+				strings.HasPrefix(dev.Model, "iPad") ||
+				strings.HasPrefix(dev.Model, "AppleTV") ||
+				hasService(dev.Services, "_airplay") ||
+				hasService(dev.Services, "_companion-link")) {
+			dev.Vendor = "Apple"
+		}
 	}
 	if ssdp != nil {
 		dev.FriendlyName = ssdp.FriendlyName
@@ -97,6 +130,7 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 
 	hasRTSP := false
 	hasRTSPBanner := false
+	hasUnauthRTSP := false
 	hasTelnet := false
 	hasADB := false
 	hasMQTT := false
@@ -108,6 +142,9 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 			hasRTSP = true
 			if strings.Contains(strings.ToUpper(p.Banner), "RTSP/") {
 				hasRTSPBanner = true
+			}
+			if p.RTSPAuth == "unauthenticated" {
+				hasUnauthRTSP = true
 			}
 		case 23, 2323:
 			hasTelnet = true
@@ -179,7 +216,10 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		addRisk("high", 45, "ONVIF WS-Discovery camera/NVR responded")
 		signals++
 	}
-	if hasRTSP {
+	if hasUnauthRTSP {
+		addRisk("high", 100, "CRITICAL: unauthenticated RTSP video stream accessible without password")
+		signals++
+	} else if hasRTSP {
 		pts := 40
 		msg := "RTSP video streaming port open (554/8554)"
 		if hasRTSPBanner {
@@ -188,6 +228,17 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 			signals++
 		}
 		addRisk("high", pts, msg)
+	}
+	if dev.Tuya != nil {
+		label := "Tuya local UDP beacon detected"
+		if dev.Tuya.ProductKey != "" {
+			label += " (productKey=" + dev.Tuya.ProductKey + ")"
+		}
+		if airbnbMode {
+			addRisk("high", 45, label)
+		} else {
+			addRisk("medium", 30, label)
+		}
 	}
 	if hasCamSDK {
 		addRisk("high", 35, "proprietary camera SDK port open (8000/37777)")

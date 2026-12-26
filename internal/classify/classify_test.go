@@ -29,3 +29,24 @@ func TestClassifyCameraAirbnbAndRisks(t *testing.T) {
 		t.Fatalf("expected exposed ADB flagged high, got %+v", adb)
 	}
 }
+
+func TestClassifyMDNSTXTEnrichment(t *testing.T) {
+	mdns := &discover.MDNSRecord{
+		Hostname: "MacBook-Pro.local",
+		Services: []string{"_airplay._tcp.local", "_companion-link._tcp.local"},
+		TXT:      []string{"deviceid=c6:87:d8:ad:3e:54", "model=Mac15,6"},
+	}
+	dev := Classify(discover.ARPEntry{IP: "192.168.1.105"}, mdns, nil, nil, "192.168.1.1", false)
+	if dev.MAC != "C6:87:D8:AD:3E:54" {
+		t.Fatalf("expected MAC from mDNS deviceid, got %q", dev.MAC)
+	}
+	if dev.Model != "Mac15,6" {
+		t.Fatalf("expected model Mac15,6, got %q", dev.Model)
+	}
+	if dev.Vendor != "Apple" {
+		t.Fatalf("expected Apple vendor enrichment, got %q", dev.Vendor)
+	}
+	if dev.Kind != "workstation" {
+		t.Fatalf("expected workstation kind, got %q", dev.Kind)
+	}
+}

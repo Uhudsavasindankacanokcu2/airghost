@@ -10,11 +10,11 @@
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13">
     <text x="26" y="68" fill="#7ee787">$</text>
     <text x="40" y="68" fill="#e6edf3">airghost scan --airbnb</text>
-    <text x="26" y="102" fill="#e6edf3" font-weight="600">airghost scan  <tspan fill="#8b949e" font-weight="400">(gateway: 192.168.1.1, 4 devices, 182 OUI prefixes)</tspan></text>
+    <text x="26" y="102" fill="#e6edf3" font-weight="600">airghost scan  <tspan fill="#8b949e" font-weight="400">(gateway: 192.168.1.1, 4 devices, 300 OUI prefixes)</tspan></text>
     <text x="26" y="138" fill="#8b949e">IP              MAC               VENDOR               KIND          RISK   FLAGS</text>
-    <text x="26" y="162" fill="#c9d1d9">192.168.1.50    00:12:12:AA:BB:CC Hikvision            camera        <tspan fill="#f85149" font-weight="600">high</tspan>   RTSP port 554 open</text>
-    <text x="26" y="186" fill="#c9d1d9">192.168.1.1     14:CC:20:01:02:03 TP-Link              router        <tspan fill="#3fb950">low</tspan>    -</text>
-    <text x="26" y="210" fill="#c9d1d9">192.168.1.22    00:E0:91:11:22:33 LG Electronics       smart_tv      <tspan fill="#3fb950">low</tspan>    -</text>
+    <text x="26" y="162" fill="#c9d1d9">192.168.1.50    00:12:12:AA:BB:CC Hikvision            camera        <tspan fill="#f85149" font-weight="600">high</tspan>   CRITICAL: unauth RTSP stream</text>
+    <text x="26" y="186" fill="#c9d1d9">192.168.1.1     14:CC:20:01:02:03 TP-Link              router        <tspan fill="#3fb950">low</tspan>    IGD: TCP 5544 -&gt; .50:554</text>
+    <text x="26" y="210" fill="#c9d1d9">192.168.1.44    10:D5:61:11:22:33 Tuya                 iot_sensor    <tspan fill="#f85149" font-weight="600">high</tspan>   Tuya UDP 6667 beacon</text>
     <text x="26" y="234" fill="#c9d1d9">192.168.1.31    24:0A:C4:44:55:66 Espressif            iot_sensor    <tspan fill="#d29922">medium</tspan> MQTT port 1883 open</text>
     <line x1="26" y1="264" x2="854" y2="264" stroke="#21262d" stroke-width="1"/>
     <text x="26" y="294" fill="#7ee787">$</text>

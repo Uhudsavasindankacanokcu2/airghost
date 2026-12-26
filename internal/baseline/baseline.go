@@ -6,13 +6,15 @@ import (
 	"time"
 
 	"github.com/Uhudsavasindankacanokcu2/airghost/internal/classify"
+	"github.com/Uhudsavasindankacanokcu2/airghost/internal/discover"
 )
 
 // Snapshot stores a point-in-time LAN inventory for drift detection.
 type Snapshot struct {
-	Timestamp time.Time         `json:"timestamp"`
-	Gateway   string            `json:"gateway,omitempty"`
-	Devices   []classify.Device `json:"devices"`
+	Timestamp    time.Time              `json:"timestamp"`
+	Gateway      string                 `json:"gateway,omitempty"`
+	Devices      []classify.Device      `json:"devices"`
+	PortMappings []discover.PortMapping `json:"port_mappings,omitempty"`
 }
 
 // Diff summarizes changes between a saved baseline and a fresh scan.
