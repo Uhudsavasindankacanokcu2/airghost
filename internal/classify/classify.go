@@ -124,9 +124,16 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		parts = append(parts, onvif.Scopes...)
 	}
 	for _, p := range ports {
-		parts = append(parts, p.Title, p.Server, p.Banner, p.TLSCN, p.AuthRealm)
+		parts = append(parts, p.Title, p.Server, p.Banner, p.TLSCN, p.TLSOrg, p.AuthRealm)
+		parts = append(parts, p.TLSSANs...)
 	}
 	corpus := strings.ToLower(strings.Join(parts, " "))
+
+	// Enrich vendor/kind hints from X.509 CN/Org/SANs when MAC is randomized or unknown.
+	tlsVendor, tlsKind := inferFromTLSCert(ports)
+	if tlsVendor != "" && (dev.Vendor == "Unknown" || dev.Vendor == "Private / Randomized MAC") {
+		dev.Vendor = tlsVendor
+	}
 
 	hasRTSP := false
 	hasRTSPBanner := false
@@ -171,19 +178,19 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 	switch {
 	case dev.IsGateway:
 		dev.Kind = "router"
-	case vendor.Hint == "camera" || hasRTSP || hasONVIF || hasCamSDK || hasCamKeyword:
+	case vendor.Hint == "camera" || tlsKind == "camera" || hasRTSP || hasONVIF || hasCamSDK || hasCamKeyword:
 		dev.Kind = "camera"
-	case vendor.Hint == "nas":
+	case vendor.Hint == "nas" || tlsKind == "nas":
 		dev.Kind = "nas"
 	case vendor.Hint == "printer" || hasService(dev.Services, "_ipp"):
 		dev.Kind = "printer"
-	case vendor.Hint == "tv" || hasService(dev.Services, "_googlecast") || strings.Contains(corpus, "tv"):
+	case vendor.Hint == "tv" || tlsKind == "smart_tv" || hasService(dev.Services, "_googlecast") || strings.Contains(corpus, "tv"):
 		dev.Kind = "smart_tv"
-	case vendor.Hint == "audio":
+	case vendor.Hint == "audio" || tlsKind == "smart_speaker":
 		dev.Kind = "smart_speaker"
-	case vendor.Hint == "iot" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit"):
+	case vendor.Hint == "iot" || tlsKind == "iot_sensor" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit"):
 		dev.Kind = "iot_sensor"
-	case vendor.Hint == "network":
+	case vendor.Hint == "network" || tlsKind == "router":
 		dev.Kind = "router"
 	case vendor.Hint == "compute" || hasService(dev.Services, "_airplay") || hasService(dev.Services, "_ssh"):
 		dev.Kind = "workstation"
@@ -273,7 +280,59 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		dev.Confidence = "low"
 	}
 
+	if dev.Vendor == "Unknown" && len(tlsVendor) > 0 {
+		dev.Vendor = tlsVendor
+	}
 	return dev
+}
+
+func inferFromTLSCert(ports []probe.PortInfo) (vendor, kind string) {
+	var b strings.Builder
+	for _, p := range ports {
+		if p.TLSCN == "" && p.TLSOrg == "" && len(p.TLSSANs) == 0 {
+			continue
+		}
+		b.WriteString(p.TLSCN)
+		b.WriteByte(' ')
+		b.WriteString(p.TLSOrg)
+		b.WriteByte(' ')
+		for _, san := range p.TLSSANs {
+			b.WriteString(san)
+			b.WriteByte(' ')
+		}
+	}
+	s := strings.ToLower(b.String())
+	if s == "" {
+		return "", ""
+	}
+	switch {
+	case strings.Contains(s, "hikvision"):
+		return "Hikvision", "camera"
+	case strings.Contains(s, "dahua"):
+		return "Dahua", "camera"
+	case strings.Contains(s, "reolink"):
+		return "Reolink", "camera"
+	case strings.Contains(s, "amcrest"):
+		return "Amcrest", "camera"
+	case strings.Contains(s, "axis"):
+		return "Axis", "camera"
+	case strings.Contains(s, "synology"):
+		return "Synology", "nas"
+	case strings.Contains(s, "plex.direct"):
+		return "Plex", "nas"
+	case strings.Contains(s, "ubiquiti") || strings.Contains(s, "ubnt"):
+		return "Ubiquiti", "router"
+	case strings.Contains(s, "philips-hue") || strings.Contains(s, "signify"):
+		return "Philips Hue", "iot_sensor"
+	case strings.Contains(s, "homeassistant"):
+		return "Home Assistant", "iot_sensor"
+	case strings.Contains(s, "chromecast"):
+		return "Google Cast", "smart_tv"
+	case strings.Contains(s, "sonos"):
+		return "Sonos", "smart_speaker"
+	default:
+		return "", ""
+	}
 }
 
 func hasService(services []string, needle string) bool {

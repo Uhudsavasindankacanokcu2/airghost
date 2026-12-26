@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 108" width="540" height="108">
+  <g transform="translate(8, 10) scale(0.6875)">
+
+  <defs>
+    <linearGradient id="ag_bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191128"/>
+      <stop offset="100%" stop-color="#0b0d17"/>
+    </linearGradient>
+    <linearGradient id="ag_vi" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+    <radialGradient id="ag_ir" cx="42%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#F9A8D4"/>
+      <stop offset="45%" stop-color="#EC4899"/>
+      <stop offset="100%" stop-color="#581C87"/>
+    </radialGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#ag_bg)" stroke="#3b2663" stroke-width="2.5"/>
+  <!-- Wi-Fi wavefront arcs top-right -->
+  <path d="M78 24 A28 28 0 0 1 104 50" fill="none" stroke="#38BDF8" stroke-width="2.6" stroke-linecap="round" opacity="0.75"/>
+  <path d="M77 32 A19 19 0 0 1 96 51" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" opacity="0.5"/>
+  <!-- Outer lens barrel -->
+  <circle cx="64" cy="64" r="38" fill="#120c1f" stroke="url(#ag_vi)" stroke-width="3.2"/>
+  <!-- 6 shutter aperture blades -->
+  <g stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" opacity="0.85">
+    <line x1="64" y1="27" x2="77" y2="52"/>
+    <line x1="96" y1="45" x2="75" y2="66"/>
+    <line x1="96" y1="83" x2="67" y2="76"/>
+    <line x1="64" y1="101" x2="51" y2="76"/>
+    <line x1="32" y1="83" x2="53" y2="62"/>
+    <line x1="32" y1="45" x2="61" y2="52"/>
+  </g>
+  <!-- Hidden IR camera pupil -->
+  <circle cx="64" cy="64" r="14.5" fill="url(#ag_ir)" stroke="#1e1136" stroke-width="2.5"/>
+  <circle cx="59" cy="59" r="3.4" fill="#FDF2F8"/>
+  <circle cx="69" cy="69" r="1.6" fill="#38BDF8" opacity="0.8"/>
+
+  </g>
+  <text x="114" y="54" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.03em">airghost</text>
+  <rect x="115" y="64" width="38" height="3" rx="1.5" fill="#8B5CF6"/>
+  <text x="162" y="70" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13.5" letter-spacing="0.02em">lan discovery · tuya · upnp igd · rtsp</text>
+</svg>

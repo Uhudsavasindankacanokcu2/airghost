@@ -15,17 +15,19 @@ import (
 
 // PortInfo captures service metadata safely gathered from a local LAN port.
 type PortInfo struct {
-	Port       int    `json:"port"`
-	Service    string `json:"service"`
-	Banner     string `json:"banner,omitempty"`
-	Title      string `json:"title,omitempty"`
-	Server     string `json:"server,omitempty"`
-	AuthRealm  string `json:"auth_realm,omitempty"`
-	RTSPAuth   string `json:"rtsp_auth,omitempty"` // "unauthenticated" or "required"
-	TLSCN      string `json:"tls_cn,omitempty"`
-	TLSIssuer  string `json:"tls_issuer,omitempty"`
-	SelfSigned bool   `json:"self_signed,omitempty"`
-	TLSExpiry  string `json:"tls_expiry,omitempty"`
+	Port       int      `json:"port"`
+	Service    string   `json:"service"`
+	Banner     string   `json:"banner,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Server     string   `json:"server,omitempty"`
+	AuthRealm  string   `json:"auth_realm,omitempty"`
+	RTSPAuth   string   `json:"rtsp_auth,omitempty"` // "unauthenticated" or "required"
+	TLSCN      string   `json:"tls_cn,omitempty"`
+	TLSOrg     string   `json:"tls_org,omitempty"`
+	TLSSANs    []string `json:"tls_sans,omitempty"`
+	TLSIssuer  string   `json:"tls_issuer,omitempty"`
+	SelfSigned bool     `json:"self_signed,omitempty"`
+	TLSExpiry  string   `json:"tls_expiry,omitempty"`
 }
 
 var defaultPorts = []struct {
@@ -43,6 +45,7 @@ var defaultPorts = []struct {
 	{5000, "upnp-http"},
 	{5555, "adb"},
 	{8000, "hikvision-sdk"},
+	{8009, "google-cast-tls"},
 	{8080, "http-alt"},
 	{8123, "home-assistant"},
 	{8443, "https-alt"},
@@ -108,7 +111,7 @@ func probePort(ip string, port int, svc string, timeout time.Duration) (PortInfo
 		fillRTSPDescribe(ip, port, timeout, &info)
 	case 80, 5000, 8080, 8123:
 		fillHTTPInfo(ip, port, false, timeout, &info)
-	case 443, 8443:
+	case 443, 8009, 8443:
 		fillTLSAndHTTPInfo(ip, port, timeout, &info)
 	}
 	return info, true
@@ -194,6 +197,7 @@ func fillHTTPInfo(ip string, port int, useTLS bool, timeout time.Duration, info 
 	client := &http.Client{
 		Timeout: timeout + 200*time.Millisecond,
 		Transport: &http.Transport{
+			// unhack:ignore ast/go-tls-insecure read-only RFC1918 LAN probe reads self-signed device headers
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
 	}
@@ -225,6 +229,7 @@ func fillHTTPInfo(ip string, port int, useTLS bool, timeout time.Duration, info 
 
 func fillTLSAndHTTPInfo(ip string, port int, timeout time.Duration, info *PortInfo) {
 	dialer := &net.Dialer{Timeout: timeout}
+	// unhack:ignore ast/go-tls-insecure RFC1918 LAN probe extracts X.509 CN/Org/SAN from self-signed certs
 	tconn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)), &tls.Config{
 		InsecureSkipVerify: true,
 	})
@@ -233,11 +238,21 @@ func fillTLSAndHTTPInfo(ip string, port int, timeout time.Duration, info *PortIn
 		if len(state.PeerCertificates) > 0 {
 			cert := state.PeerCertificates[0]
 			info.TLSCN = cert.Subject.CommonName
+			if len(cert.Subject.Organization) > 0 {
+				info.TLSOrg = cert.Subject.Organization[0]
+			}
+			if len(cert.DNSNames) > 0 {
+				limit := len(cert.DNSNames)
+				if limit > 4 {
+					limit = 4
+				}
+				info.TLSSANs = append([]string{}, cert.DNSNames[:limit]...)
+			}
 			if info.TLSCN == "" && len(cert.DNSNames) > 0 {
 				info.TLSCN = cert.DNSNames[0]
 			}
-			if info.TLSCN == "" && len(cert.Subject.Organization) > 0 {
-				info.TLSCN = cert.Subject.Organization[0]
+			if info.TLSCN == "" && info.TLSOrg != "" {
+				info.TLSCN = info.TLSOrg
 			}
 			info.TLSIssuer = cert.Issuer.CommonName
 			if info.TLSIssuer == "" && len(cert.Issuer.Organization) > 0 {
@@ -250,5 +265,7 @@ func fillTLSAndHTTPInfo(ip string, port int, timeout time.Duration, info *PortIn
 		}
 		_ = tconn.Close()
 	}
-	fillHTTPInfo(ip, port, true, timeout, info)
+	if port != 8009 {
+		fillHTTPInfo(ip, port, true, timeout, info)
+	}
 }

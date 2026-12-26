@@ -2,7 +2,17 @@ package probe
 
 import (
 	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,5 +67,41 @@ func TestRTSPDescribeAuthCheck(t *testing.T) {
 	fillRTSPDescribe(h2, p2, time.Second, &info2)
 	if info2.RTSPAuth != "required" || info2.AuthRealm != "IPCam" {
 		t.Fatalf("expected required+IPCam realm, got %+v", info2)
+	}
+}
+
+func TestTLSCertFingerprintExtraction(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "nvr-01.local", Organization: []string{"Reolink Tech"}},
+		DNSNames:     []string{"nvr-01.local", "reolink.lan"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<title>NVR</title>"))
+	}))
+	srv.TLS = &tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}},
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	host, portStr, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+	info := PortInfo{Port: port, Service: "https"}
+	fillTLSAndHTTPInfo(host, port, time.Second, &info)
+	if info.TLSCN != "nvr-01.local" || info.TLSOrg != "Reolink Tech" || len(info.TLSSANs) != 2 {
+		t.Fatalf("unexpected TLS fingerprint: %+v", info)
 	}
 }

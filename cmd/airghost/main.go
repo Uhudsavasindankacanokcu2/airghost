@@ -47,6 +47,7 @@ Scan flags:
   --timeout 2s                       Discovery multicast wait timeout
   --json / --md                      Structured output format
   --html <path>                      Write standalone zero-CDN HTML privacy report
+  --csv <path>                       Write RFC 4180 CSV device inventory
   --save-baseline <path>             Persist baseline JSON for future drift checks
 `
 
@@ -227,13 +228,14 @@ func cmdScan(args []string) error {
 	fset := flag.NewFlagSet("scan", flag.ContinueOnError)
 	var airbnb, passive, noSweep, asJSON, asMD bool
 	var timeout time.Duration
-	var savePath, htmlPath string
+	var savePath, htmlPath, csvPath string
 	fset.BoolVar(&airbnb, "airbnb", false, "escalate camera detections to HIGH risk")
 	fset.BoolVar(&passive, "passive", false, "skip sweep and TCP/HTTP/RTSP/TLS/NetBIOS probes")
 	fset.BoolVar(&noSweep, "no-sweep", false, "skip /24 ARP warm-up sweep")
 	fset.BoolVar(&asJSON, "json", false, "output JSON")
 	fset.BoolVar(&asMD, "md", false, "output Markdown")
 	fset.StringVar(&htmlPath, "html", "", "write standalone zero-CDN HTML report to path")
+	fset.StringVar(&csvPath, "csv", "", "write CSV asset inventory to path")
 	fset.DurationVar(&timeout, "timeout", 2*time.Second, "multicast discovery timeout")
 	fset.StringVar(&savePath, "save-baseline", "", "save snapshot JSON to path")
 	if err := fset.Parse(args); err != nil {
@@ -252,6 +254,12 @@ func cmdScan(args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "airghost: HTML report written to %s\n", htmlPath)
+	}
+	if csvPath != "" {
+		if err := report.WriteCSV(csvPath, snap); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "airghost: CSV inventory written to %s\n", csvPath)
 	}
 
 	if asJSON {

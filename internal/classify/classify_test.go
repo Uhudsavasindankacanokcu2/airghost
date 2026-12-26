@@ -50,3 +50,17 @@ func TestClassifyMDNSTXTEnrichment(t *testing.T) {
 		t.Fatalf("expected workstation kind, got %q", dev.Kind)
 	}
 }
+
+func TestClassifyTLSCertEnrichment(t *testing.T) {
+	ports := []probe.PortInfo{{
+		Port:    443,
+		Service: "https",
+		TLSCN:   "nas-home.local",
+		TLSOrg:  "Synology Inc.",
+		TLSSANs: []string{"nas-home.local"},
+	}}
+	dev := Classify(discover.ARPEntry{IP: "192.168.1.90"}, nil, nil, ports, "192.168.1.1", false)
+	if dev.Vendor != "Synology" || dev.Kind != "nas" {
+		t.Fatalf("expected Synology NAS from TLS cert, got %+v", dev)
+	}
+}
