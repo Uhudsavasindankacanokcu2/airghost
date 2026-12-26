@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0 - 2026-12-26
+
+- Wired dual-stack IPv6 neighbor discovery (`ndp -an` on macOS, `ip -6 neigh` on Linux) and mDNS `AAAA` record parsing into `airghost scan`, attaching `ipv6` addresses to MAC-matched hosts and surfacing IPv6-only Matter/Thread devices.
+- Expanded mDNS service-to-vendor/kind fingerprinting for devices behind randomized MACs (`_sonos._tcp`, `_hue._tcp`, `_shelly._tcp`, `_esphomelib._tcp`, `_miio._udp`, `_nanoleafapi._tcp`, `_roku-rcp._tcp`, `_elg._tcp`, `_octoprint._tcp`, `_bambu-3dp._udp`, `_raop._tcp`).
+- Added explicit `permissions: contents: read` in `.github/workflows/ci.yml`.
+
 ## 1.4.0 - 2026-12-26
 
 - Added Matter (`_matter._tcp`, `_matterc._udp`) and Thread Border Router (`_meshcop._udp`) mDNS discovery and TXT decoding (`VP=<vid>+<pid>`, `CM=1|2`, `D=<discriminator>`, Thread `nn`/`vn`/`mn`) with curated CSA Vendor ID lookup and open-commissioning risk flagging (`medium` 35 pts, `high` 45 pts in `--airbnb`).

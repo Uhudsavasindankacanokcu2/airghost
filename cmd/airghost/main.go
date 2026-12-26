@@ -92,6 +92,7 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 
 	gw := discover.DetectGateway()
 	arpEntries := discover.ReadARP()
+	ndpMap := discover.ReadNDP()
 
 	var mdnsMap map[string]*discover.MDNSRecord
 	var ssdpMap map[string]*discover.SSDPDevice
@@ -123,8 +124,23 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 	}
 
 	arpByIP := make(map[string]discover.ARPEntry, len(arpEntries))
+	macToIPv6 := make(map[string][]string)
+	arpMACs := make(map[string]bool, len(arpEntries))
 	for _, e := range arpEntries {
 		arpByIP[e.IP] = e
+		if e.MAC != "" {
+			arpMACs[e.MAC] = true
+		}
+	}
+	for v6, mac := range ndpMap {
+		macToIPv6[mac] = append(macToIPv6[mac], v6)
+	}
+	for v6, mac := range ndpMap {
+		if !arpMACs[mac] {
+			if _, ok := arpByIP[v6]; !ok {
+				arpByIP[v6] = discover.ARPEntry{IP: v6, MAC: mac, Vendor: oui.Lookup(mac)}
+			}
+		}
 	}
 	for ip := range mdnsMap {
 		if _, ok := arpByIP[ip]; !ok {
@@ -174,6 +190,21 @@ func runScan(timeout time.Duration, passive, noSweep, airbnb bool) baseline.Snap
 				entry.Vendor = oui.Lookup(nb.MAC)
 			}
 			dev := classify.ClassifyFull(entry, mdnsMap[addr], ssdpMap[addr], onvifMap[addr], ports, gw, airbnb)
+			if dev.MAC != "" {
+				if v6s := macToIPv6[dev.MAC]; len(v6s) > 0 {
+					sort.Strings(v6s)
+					seenV6 := make(map[string]bool, len(dev.IPv6))
+					for _, cur := range dev.IPv6 {
+						seenV6[cur] = true
+					}
+					for _, v6 := range v6s {
+						if v6 != dev.IP && !seenV6[v6] {
+							seenV6[v6] = true
+							dev.IPv6 = append(dev.IPv6, v6)
+						}
+					}
+				}
+			}
 			if nb != nil && dev.Hostname == "" && nb.Hostname != "" {
 				dev.Hostname = nb.Hostname
 			}
@@ -448,6 +479,18 @@ func cmdTest() error {
 	}
 	if len(discover.ParseLinuxARP([]byte("IP HW Flags HWaddr Mask Dev\n192.168.1.5 0x1 0x2 00:12:12:11:22:33 * wlan0\n"))) != 1 {
 		return errors.New("linux arp parser failed")
+	}
+	ndp := discover.ParseDarwinNDP([]byte("fe80::1234:5678%en0  00:12:12:aa:bb:cc  en0  23h59m  S  R\n"))
+	if ndp["fe80::1234:5678"] != "00:12:12:AA:BB:CC" {
+		return errors.New("darwin ndp ipv6 parser failed")
+	}
+	sonos := classify.ClassifyFull(
+		discover.ARPEntry{IP: "192.168.1.77", MAC: "02:11:22:33:44:55"},
+		&discover.MDNSRecord{IP: "192.168.1.77", Services: []string{"Living._sonos._tcp.local"}},
+		nil, nil, nil, "192.168.1.1", false,
+	)
+	if sonos.Vendor != "Sonos" || sonos.Kind != "smart_speaker" {
+		return fmt.Errorf("mdns service fingerprinting failed: %+v", sonos)
 	}
 	onvif := discover.ParseONVIFProbeMatch("192.168.1.50", []byte(`<d:ProbeMatch><d:XAddrs>http://192.168.1.50/onvif/device_service</d:XAddrs><d:Scopes>onvif://www.onvif.org/name/Porch%20Cam onvif://www.onvif.org/hardware/IPC-T1</d:Scopes></d:ProbeMatch>`))
 	if onvif == nil || onvif.Name != "Porch Cam" || onvif.Hardware != "IPC-T1" {

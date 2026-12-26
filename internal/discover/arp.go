@@ -54,7 +54,8 @@ func ReadNDP() map[string]string {
 	return out
 }
 
-// ParseDarwinNDP parses macOS/BSD `ndp -an` lines into IP -> MAC map.
+// ParseDarwinNDP parses macOS/BSD `ndp -an` lines into IPv6 -> MAC map,
+// stripping zone suffixes (%en0) and skipping loopback or multicast entries.
 func ParseDarwinNDP(raw []byte) map[string]string {
 	out := make(map[string]string)
 	sc := bufio.NewScanner(bytes.NewReader(raw))
@@ -64,32 +65,55 @@ func ParseDarwinNDP(raw []byte) map[string]string {
 			continue
 		}
 		if strings.Contains(fields[0], ":") && strings.Contains(fields[1], ":") {
+			ip := stripIPv6Zone(fields[0])
+			if isIgnoredIPv6(ip) {
+				continue
+			}
 			mac := oui.NormalizeMAC(fields[1])
-			if len(mac) == 17 && mac != "FF:FF:FF:FF:FF:FF" {
-				out[fields[0]] = mac
+			if len(mac) == 17 && mac != "FF:FF:FF:FF:FF:FF" && mac != "00:00:00:00:00:00" {
+				out[ip] = mac
 			}
 		}
 	}
 	return out
 }
 
-// ParseLinuxNDP parses Linux `ip -6 neigh` lines into IP -> MAC map.
+// ParseLinuxNDP parses Linux `ip -6 neigh` lines into IPv6 -> MAC map.
 func ParseLinuxNDP(raw []byte) map[string]string {
 	out := make(map[string]string)
 	sc := bufio.NewScanner(bytes.NewReader(raw))
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
+		if len(fields) < 4 {
+			continue
+		}
+		ip := stripIPv6Zone(fields[0])
+		if isIgnoredIPv6(ip) {
+			continue
+		}
 		for i := 0; i+1 < len(fields); i++ {
 			if fields[i] == "lladdr" {
 				mac := oui.NormalizeMAC(fields[i+1])
-				if len(mac) == 17 && mac != "FF:FF:FF:FF:FF:FF" {
-					out[fields[0]] = mac
+				if len(mac) == 17 && mac != "FF:FF:FF:FF:FF:FF" && mac != "00:00:00:00:00:00" {
+					out[ip] = mac
 				}
 				break
 			}
 		}
 	}
 	return out
+}
+
+func stripIPv6Zone(ip string) string {
+	if idx := strings.IndexByte(ip, '%'); idx > 0 {
+		return ip[:idx]
+	}
+	return ip
+}
+
+func isIgnoredIPv6(ip string) bool {
+	low := strings.ToLower(strings.TrimSpace(ip))
+	return low == "" || low == "::1" || strings.HasPrefix(low, "ff")
 }
 
 // ParseDarwinARP parses BSD/macOS `arp -an` output.

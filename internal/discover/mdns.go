@@ -11,6 +11,7 @@ import (
 // MDNSRecord describes a service or host discovered via multicast DNS.
 type MDNSRecord struct {
 	IP       string   `json:"ip"`
+	IPv6     []string `json:"ipv6,omitempty"`
 	Hostname string   `json:"hostname,omitempty"`
 	Services []string `json:"services,omitempty"`
 	TXT      []string `json:"txt,omitempty"`
@@ -19,6 +20,7 @@ type MDNSRecord struct {
 var mdnsQueryServices = []string{
 	"_services._dns-sd._udp.local",
 	"_airplay._tcp.local",
+	"_raop._tcp.local",
 	"_googlecast._tcp.local",
 	"_hap._tcp.local",
 	"_homekit._tcp.local",
@@ -28,6 +30,12 @@ var mdnsQueryServices = []string{
 	"_rtsp._tcp.local",
 	"_onvif._tcp.local",
 	"_axis-video._tcp.local",
+	"_sonos._tcp.local",
+	"_hue._tcp.local",
+	"_shelly._tcp.local",
+	"_nanoleafapi._tcp.local",
+	"_elg._tcp.local",
+	"_octoprint._tcp.local",
 	"_esphomelib._tcp.local",
 	"_miio._udp.local",
 	"_http._tcp.local",
@@ -78,6 +86,7 @@ func QueryMDNS(timeout time.Duration) map[string]*MDNSRecord {
 		if rec.Hostname != "" {
 			cur.Hostname = rec.Hostname
 		}
+		cur.IPv6 = appendUnique(cur.IPv6, rec.IPv6...)
 		cur.Services = appendUnique(cur.Services, rec.Services...)
 		cur.TXT = appendUnique(cur.TXT, rec.TXT...)
 	}
@@ -121,6 +130,13 @@ func ParseMDNSPacket(pkt []byte) MDNSRecord {
 		case 1: // A
 			if rdlen == 4 && rec.IP == "" {
 				rec.IP = net.IP(pkt[rdataOff : rdataOff+4]).String()
+			}
+		case 28: // AAAA
+			if rdlen == 16 {
+				v6 := net.IP(pkt[rdataOff : rdataOff+16]).String()
+				if v6 != "" && v6 != "::1" && !strings.HasPrefix(strings.ToLower(v6), "ff") {
+					rec.IPv6 = appendUnique(rec.IPv6, v6)
+				}
 			}
 		case 12: // PTR
 			if name, _, err := decodeDNSName(pkt, rdataOff); err == nil && name != "" {

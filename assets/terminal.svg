@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 408" width="920" height="408">
-  <rect x="1" y="1" width="918" height="406" rx="12" fill="#0a1414" stroke="#1c3b3a" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 388" width="920" height="388">
+  <rect x="1" y="1" width="918" height="386" rx="12" fill="#0a1414" stroke="#1c3b3a" stroke-width="1.5"/>
   <rect x="1" y="1" width="918" height="38" rx="12" fill="#101f1f"/>
   <rect x="1" y="27" width="918" height="12" fill="#101f1f"/>
   <line x1="1" y1="39" x2="919" y2="39" stroke="#1c3b3a" stroke-width="1"/>
   <rect x="18" y="13" width="12" height="12" rx="3" fill="#14B8A6" opacity="0.85"/>
-  <text x="40" y="24" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">airghost v1.4.0  ·  Matter/Thread mDNS + SARIF 2.1.0 LAN audit</text>
+  <text x="40" y="24" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">airghost v1.5.0  ·  dual-stack IPv6 NDP, Matter/Thread mDNS &amp; SARIF 2.1.0</text>
   <text x="898" y="24" text-anchor="end" fill="#14B8A6" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" opacity="0.85">airghost</text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve">
     <text x="26" y="64" fill="#2DD4BF" font-weight="700">$ airghost test</text>
@@ -13,15 +13,14 @@
     <text x="26" y="124" fill="#5EEAD4">ok  classify: camera OUI + ONVIF + RTSP (100/100 HIGH) + Matter open-commissioning + SARIF 2.1.0 v</text>
     <text x="26" y="144" fill="#5EEAD4">ok  baseline: snapshot diff and gateway ARP-spoof detection verified</text>
     <text x="26" y="164" fill="#5EEAD4">ok  ui: embedded radial topology dashboard, /api/scan, and /api/scan.md verified</text>
-    <text x="26" y="184" fill="#94A3B8">ok  elapsed: 7.154ms</text>
+    <text x="26" y="184" fill="#94A3B8">ok  elapsed: 7.564ms</text>
     <text x="26" y="204" fill="#CBD5E1"></text>
-    <text x="26" y="224" fill="#2DD4BF" font-weight="700">$ airghost scan --airbnb --sarif lan-audit.sarif --csv lan-audit.csv</text>
-    <text x="26" y="244" fill="#E2E8F0">airghost scan  (gateway: 192.168.1.1, 4 devices, 300 OUI prefixes)</text>
+    <text x="26" y="224" fill="#2DD4BF" font-weight="700">$ airghost scan --airbnb --sarif lan-audit.sarif</text>
+    <text x="26" y="244" fill="#E2E8F0">airghost scan  (gateway: 192.168.1.1, 4 devices, dual-stack IPv4+IPv6 NDP)</text>
     <text x="26" y="264" fill="#FBBF24" font-weight="700">airbnb verdict: WARN - 1 camera/video device(s) flagged</text>
     <text x="26" y="284" fill="#5EEAD4" font-weight="700">IP              MAC               VENDOR               KIND          SCORE RISK   FLAGS</text>
     <text x="26" y="304" fill="#F87171">192.168.1.50    00:12:12:aa:bb:cc Hikvision            camera        100   high   CRITICAL: unauthenticated RTSP</text>
-    <text x="26" y="324" fill="#FBBF24">192.168.1.60    02:aa:bb:cc:dd:ee Aqara (Lumi)         iot_sensor    45    high   Matter commissioning window open</text>
-    <text x="26" y="344" fill="#94A3B8">192.168.1.1     14:cc:20:01:02:03 TP-Link              router        0     low    -</text>
-    <text x="26" y="364" fill="#5EEAD4">airghost: SARIF report written to lan-audit.sarif</text>
+    <text x="26" y="324" fill="#FBBF24">fe80::1234:5678 02:aa:bb:cc:dd:ee Aqara (Lumi)         iot_sensor    45    high   Matter commissioning window open</text>
+    <text x="26" y="344" fill="#94A3B8">192.168.1.77    02:11:22:33:44:55 Sonos                smart_speaker 0     low    -</text>
   </g>
 </svg>

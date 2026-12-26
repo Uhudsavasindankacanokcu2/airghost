@@ -11,6 +11,7 @@ import (
 // Device represents one enriched LAN host after discovery and classification.
 type Device struct {
 	IP           string                `json:"ip"`
+	IPv6         []string              `json:"ipv6,omitempty"`
 	MAC          string                `json:"mac,omitempty"`
 	Vendor       string                `json:"vendor"`
 	Hostname     string                `json:"hostname,omitempty"`
@@ -65,6 +66,7 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 
 	if mdns != nil {
 		dev.Hostname = mdns.Hostname
+		dev.IPv6 = append(dev.IPv6, mdns.IPv6...)
 		dev.Services = mdns.Services
 		dev.TXT = mdns.TXT
 		for _, kv := range mdns.TXT {
@@ -108,6 +110,9 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 				dev.Model = mi.ModelName
 			}
 		}
+		if svcVendor, _ := inferFromMDNSServices(dev.Services); svcVendor != "" && (dev.Vendor == "Unknown" || dev.Vendor == "Private / Randomized MAC") {
+			dev.Vendor = svcVendor
+		}
 	}
 	if ssdp != nil {
 		dev.FriendlyName = ssdp.FriendlyName
@@ -139,11 +144,12 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 	}
 	corpus := strings.ToLower(strings.Join(parts, " "))
 
-	// Enrich vendor/kind hints from X.509 CN/Org/SANs when MAC is randomized or unknown.
+	// Enrich vendor/kind hints from X.509 CN/Org/SANs and mDNS service types when MAC is randomized or unknown.
 	tlsVendor, tlsKind := inferFromTLSCert(ports)
 	if tlsVendor != "" && (dev.Vendor == "Unknown" || dev.Vendor == "Private / Randomized MAC") {
 		dev.Vendor = tlsVendor
 	}
+	_, svcKind := inferFromMDNSServices(dev.Services)
 
 	hasRTSP := false
 	hasRTSPBanner := false
@@ -192,13 +198,13 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		dev.Kind = "camera"
 	case vendor.Hint == "nas" || tlsKind == "nas":
 		dev.Kind = "nas"
-	case vendor.Hint == "printer" || hasService(dev.Services, "_ipp"):
+	case vendor.Hint == "printer" || svcKind == "printer" || hasService(dev.Services, "_ipp"):
 		dev.Kind = "printer"
-	case vendor.Hint == "tv" || tlsKind == "smart_tv" || hasService(dev.Services, "_googlecast") || strings.Contains(corpus, "tv"):
+	case vendor.Hint == "tv" || tlsKind == "smart_tv" || svcKind == "smart_tv" || hasService(dev.Services, "_googlecast") || strings.Contains(corpus, "tv"):
 		dev.Kind = "smart_tv"
-	case vendor.Hint == "audio" || tlsKind == "smart_speaker":
+	case vendor.Hint == "audio" || tlsKind == "smart_speaker" || svcKind == "smart_speaker":
 		dev.Kind = "smart_speaker"
-	case vendor.Hint == "iot" || tlsKind == "iot_sensor" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit") || (dev.Matter != nil && dev.Matter.Role != "thread_border_router"):
+	case vendor.Hint == "iot" || tlsKind == "iot_sensor" || svcKind == "iot_sensor" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit") || (dev.Matter != nil && dev.Matter.Role != "thread_border_router"):
 		dev.Kind = "iot_sensor"
 	case vendor.Hint == "network" || tlsKind == "router" || (dev.Matter != nil && dev.Matter.Role == "thread_border_router"):
 		dev.Kind = "router"
@@ -354,6 +360,37 @@ func inferFromTLSCert(ports []probe.PortInfo) (vendor, kind string) {
 	default:
 		return "", ""
 	}
+}
+
+func inferFromMDNSServices(services []string) (vendor, kind string) {
+	for _, s := range services {
+		low := strings.ToLower(s)
+		switch {
+		case strings.Contains(low, "_sonos._tcp"):
+			return "Sonos", "smart_speaker"
+		case strings.Contains(low, "_hue._tcp"):
+			return "Philips Hue", "iot_sensor"
+		case strings.Contains(low, "_shelly._tcp"):
+			return "Shelly", "iot_sensor"
+		case strings.Contains(low, "_esphomelib._tcp"):
+			return "ESPHome", "iot_sensor"
+		case strings.Contains(low, "_miio._udp"):
+			return "Xiaomi", "iot_sensor"
+		case strings.Contains(low, "_nanoleafapi._tcp"):
+			return "Nanoleaf", "iot_sensor"
+		case strings.Contains(low, "_roku-rcp._tcp"):
+			return "Roku", "smart_tv"
+		case strings.Contains(low, "_elg._tcp"):
+			return "Elgato", "iot_sensor"
+		case strings.Contains(low, "_octoprint._tcp"):
+			return "OctoPrint", "printer"
+		case strings.Contains(low, "_bambu-3dp._udp"):
+			return "Bambu Lab", "printer"
+		case strings.Contains(low, "_raop._tcp"):
+			return "Apple AirPlay", "smart_speaker"
+		}
+	}
+	return "", ""
 }
 
 func hasService(services []string, needle string) bool {
