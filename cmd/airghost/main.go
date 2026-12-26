@@ -400,7 +400,12 @@ func cmdUI(args []string) error {
 		return runScan(1500*time.Millisecond, passive, false, airbnb)
 	})
 	fmt.Fprintf(os.Stderr, "airghost: topology map running at http://%s\n", listen)
-	return http.ListenAndServe(listen, h)
+	srv := &http.Server{
+		Addr:              listen,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	return srv.ListenAndServe()
 }
 
 func cmdOUI(args []string) error {

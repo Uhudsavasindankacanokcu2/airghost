@@ -1,7 +1,7 @@
 class Airghost < Formula
   desc "Zero-root LAN, smart-home, and hidden camera privacy scanner"
   homepage "https://github.com/Uhudsavasindankacanokcu2/airghost"
-  version "1.2.0"
+  version "1.2.1"
   license "MIT"
 
   on_macos do

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.2.1] - 2026-12-26
+
+- **Slow-header DoS hardening:** replaces bare `http.ListenAndServe` in `airghost ui` with `&http.Server{ReadHeaderTimeout: 10 * time.Second}`, caught while dogfooding `unhack code`.
+
 ## [1.2.0] - 2026-12-26
 
 - **Passive Tuya UDP beacon decoder:** listens non-root on `UDP/6666` (plaintext) and `UDP/6667` (AES-128-ECB) to uncover smart-home devices and cameras automatically.

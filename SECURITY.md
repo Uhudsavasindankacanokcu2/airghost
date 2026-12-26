@@ -1,9 +1,11 @@
 # Security Policy
 
-Report vulnerabilities privately through GitHub Security Advisories for this repository.
+## Reporting a vulnerability
 
-## Boundaries
+Report SSRF guard bypasses (SSDP/UPnP/IGD fetching non-private URLs), parser panics on malformed mDNS/ONVIF/Tuya/NetBIOS packets, or local UI issues privately through GitHub Security Advisories:
 
-- `airghost` only probes private RFC1918 or loopback LAN addresses. Public IPs and cloud metadata addresses (`169.254.169.254`) are blocked by both the SSDP XML fetcher and the TCP/HTTP/TLS banner probe.
-- Run `airghost` only on networks you own or have explicit permission to inspect.
-- `airghost ui` binds to `127.0.0.1:7878` by default and serves zero external assets.
+<https://github.com/Uhudsavasindankacanokcu2/airghost/security/advisories/new>
+
+## Response & boundaries
+
+I aim to acknowledge private reports within 72 hours. Active probes (`probe`, `NetBIOS`, `IGD`) validate that target addresses are private RFC1918 or loopback before opening sockets. Use `airghost` only on networks you own or have permission to inspect.
