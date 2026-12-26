@@ -48,6 +48,7 @@ Scan flags:
   --json / --md                      Structured output format
   --html <path>                      Write standalone zero-CDN HTML privacy report
   --csv <path>                       Write RFC 4180 CSV device inventory
+  --sarif <path>                     Write SARIF 2.1.0 LAN exposure report
   --save-baseline <path>             Persist baseline JSON for future drift checks
 `
 
@@ -228,7 +229,7 @@ func cmdScan(args []string) error {
 	fset := flag.NewFlagSet("scan", flag.ContinueOnError)
 	var airbnb, passive, noSweep, asJSON, asMD bool
 	var timeout time.Duration
-	var savePath, htmlPath, csvPath string
+	var savePath, htmlPath, csvPath, sarifPath string
 	fset.BoolVar(&airbnb, "airbnb", false, "escalate camera detections to HIGH risk")
 	fset.BoolVar(&passive, "passive", false, "skip sweep and TCP/HTTP/RTSP/TLS/NetBIOS probes")
 	fset.BoolVar(&noSweep, "no-sweep", false, "skip /24 ARP warm-up sweep")
@@ -236,6 +237,7 @@ func cmdScan(args []string) error {
 	fset.BoolVar(&asMD, "md", false, "output Markdown")
 	fset.StringVar(&htmlPath, "html", "", "write standalone zero-CDN HTML report to path")
 	fset.StringVar(&csvPath, "csv", "", "write CSV asset inventory to path")
+	fset.StringVar(&sarifPath, "sarif", "", "write SARIF 2.1.0 LAN exposure report to path")
 	fset.DurationVar(&timeout, "timeout", 2*time.Second, "multicast discovery timeout")
 	fset.StringVar(&savePath, "save-baseline", "", "save snapshot JSON to path")
 	if err := fset.Parse(args); err != nil {
@@ -260,6 +262,12 @@ func cmdScan(args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "airghost: CSV inventory written to %s\n", csvPath)
+	}
+	if sarifPath != "" {
+		if err := report.WriteSARIF(sarifPath, snap, version); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "airghost: SARIF report written to %s\n", sarifPath)
 	}
 
 	if asJSON {
@@ -458,6 +466,24 @@ func cmdTest() error {
 		return fmt.Errorf("airbnb camera classifier failed: %+v", dev)
 	}
 
+	// 3b. Matter/Thread mDNS decoding + open-commissioning flag + SARIF 2.1.0 export.
+	matterDev := classify.ClassifyFull(
+		discover.ARPEntry{IP: "192.168.1.60", MAC: "02:AA:BB:CC:DD:EE"},
+		&discover.MDNSRecord{
+			IP:       "192.168.1.60",
+			Services: []string{"1234._matterc._udp.local"},
+			TXT:      []string{"VP=4447+100", "CM=1", "D=3840"},
+		},
+		nil, nil, nil, "192.168.1.1", false,
+	)
+	if matterDev.Matter == nil || !matterDev.Matter.CommissioningOpen || matterDev.Vendor != "Aqara (Lumi)" || matterDev.Risk != "medium" {
+		return fmt.Errorf("matter/thread classifier failed: %+v", matterDev)
+	}
+	sarifOut, err := report.RenderSARIF(baseline.Snapshot{Gateway: "192.168.1.1", Devices: []classify.Device{dev, matterDev}}, version)
+	if err != nil || !strings.Contains(sarifOut, `"version": "2.1.0"`) || !strings.Contains(sarifOut, "airghost/matter-open-commissioning") {
+		return fmt.Errorf("sarif report export failed: %v", err)
+	}
+
 	// 4. Baseline diff + gateway ARP spoof detection.
 	diff := baseline.Compare(
 		baseline.Snapshot{Gateway: "192.168.1.1", Devices: []classify.Device{{IP: "192.168.1.1", MAC: "14:CC:20:01:02:03", IsGateway: true}}},
@@ -482,7 +508,7 @@ func cmdTest() error {
 
 	fmt.Printf("ok  oui: %d vendor prefixes verified\n", oui.PrefixCount())
 	fmt.Printf("ok  discover: ARP parsers, ONVIF WS-Discovery, and SSDP SSRF guard verified\n")
-	fmt.Printf("ok  classify: camera OUI + ONVIF + RTSP banner scored %d/100 (HIGH, conf=%s)\n", dev.RiskScore, dev.Confidence)
+	fmt.Printf("ok  classify: camera OUI + ONVIF + RTSP (%d/100 HIGH) + Matter open-commissioning + SARIF 2.1.0 verified\n", dev.RiskScore)
 	fmt.Printf("ok  baseline: snapshot diff and gateway ARP-spoof detection verified\n")
 	fmt.Printf("ok  ui: embedded radial topology dashboard, /api/scan, and /api/scan.md verified\n")
 	fmt.Printf("ok  elapsed: %s\n", time.Since(start).Round(time.Microsecond))

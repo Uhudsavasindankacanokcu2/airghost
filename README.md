@@ -20,10 +20,10 @@ Zero-root LAN discovery, passive IoT beacon decoding, UPnP IGD port-forward audi
 
 ## Discovery and risk signals
 
-- **Multi-protocol discovery without root:** reads kernel ARP (`arp -an` / `/proc/net/arp`), warms RFC1918 `/24` caches optionally, and runs pure-Go mDNS (`224.0.0.251:5353`), SSDP (`239.255.255.250:1900`, SSRF-guarded), ONVIF WS-Discovery (`239.255.255.250:3702`), passive Tuya UDP beacons (`6666` plaintext and `6667` AES-128-ECB), and NetBIOS `UDP/137` NBSTAT probes.
-- **Router exposure & stream checks:** queries UPnP IGD `GetGenericPortMappingEntry` (local-URL validated) for silent port-forwards, and follows RTSP `OPTIONS` with one read-only `DESCRIBE` on `554`/`8554` to distinguish `401` auth-protected cameras from open unauthenticated feeds (`200 OK` / SDP `m=video`).
-- **Offline fingerprinting behind randomized MACs:** pairs 300 curated IEEE OUI prefixes with mDNS TXT hints (`deviceid`, `model`, `md`) and X.509 certificate CN, Organization, and SAN extraction on `443`, `8009` (Google Cast TLS), and `8443` to identify vendors such as Hikvision, Dahua, Reolink, Axis, Synology, Ubiquiti, Philips Hue, Home Assistant, and Sonos.
-- **Explainable scoring & exports:** `0–100` `risk_score`, `--airbnb` `CLEAR`/`WARN` summary, baseline `diff` / `watch` with gateway MAC-spoof alerts, standalone zero-CDN `--html`, RFC 4180 `--csv` inventory, and live `airghost ui` on `127.0.0.1:7878`.
+- **Multi-protocol discovery without root:** reads kernel ARP (`arp -an` / `/proc/net/arp`), warms RFC1918 `/24` caches optionally, and runs pure-Go mDNS (`224.0.0.251:5353`, including Matter `_matter._tcp` / `_matterc._udp` and Thread `_meshcop._udp`), SSDP (`239.255.255.250:1900`, SSRF-guarded), ONVIF WS-Discovery (`239.255.255.250:3702`), passive Tuya UDP beacons (`6666` plaintext and `6667` AES-128-ECB), and NetBIOS `UDP/137` NBSTAT probes.
+- **Router exposure & stream checks:** queries UPnP IGD `GetGenericPortMappingEntry` (local-URL validated) for silent port-forwards, flags open Matter commissioning windows (`_matterc._udp` / `CM=1|2`), and follows RTSP `OPTIONS` with one read-only `DESCRIBE` on `554`/`8554` to distinguish `401` auth-protected cameras from open unauthenticated feeds (`200 OK` / SDP `m=video`).
+- **Offline fingerprinting behind randomized MACs:** pairs 300 curated IEEE OUI prefixes with Matter CSA Vendor IDs (`VP=<vid>+<pid>`), mDNS TXT hints (`deviceid`, `model`, `md`, Thread `nn`/`vn`/`mn`), and X.509 certificate CN, Organization, and SAN extraction on `443`, `8009` (Google Cast TLS), and `8443` to identify vendors such as Hikvision, Dahua, Reolink, Axis, Synology, Ubiquiti, Philips Hue, Aqara, Home Assistant, and Sonos.
+- **Explainable scoring & exports:** `0–100` `risk_score`, `--airbnb` `CLEAR`/`WARN` summary, baseline `diff` / `watch` with gateway MAC-spoof alerts, standalone zero-CDN `--html`, RFC 4180 `--csv` inventory, SARIF 2.1.0 `--sarif`, and live `airghost ui` on `127.0.0.1:7878`.
 
 <p align="center">
   <img src="assets/console.svg" alt="airghost radial topology dashboard and protocol stack" width="880">
@@ -47,7 +47,7 @@ go install github.com/Uhudsavasindankacanokcu2/airghost/cmd/airghost@latest
 
 ```sh
 airghost scan
-airghost scan --airbnb --html lan-audit.html --csv lan-audit.csv
+airghost scan --airbnb --html lan-audit.html --csv lan-audit.csv --sarif lan-audit.sarif
 airghost scan --passive --save-baseline home.json
 airghost diff home.json current.json
 airghost watch --baseline home.json --interval 30s

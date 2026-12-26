@@ -23,6 +23,8 @@ var mdnsQueryServices = []string{
 	"_hap._tcp.local",
 	"_homekit._tcp.local",
 	"_matter._tcp.local",
+	"_matterc._udp.local",
+	"_meshcop._udp.local",
 	"_rtsp._tcp.local",
 	"_onvif._tcp.local",
 	"_axis-video._tcp.local",

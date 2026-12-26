@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 - 2026-12-26
+
+- Added Matter (`_matter._tcp`, `_matterc._udp`) and Thread Border Router (`_meshcop._udp`) mDNS discovery and TXT decoding (`VP=<vid>+<pid>`, `CM=1|2`, `D=<discriminator>`, Thread `nn`/`vn`/`mn`) with curated CSA Vendor ID lookup and open-commissioning risk flagging (`medium` 35 pts, `high` 45 pts in `--airbnb`).
+- Added `--sarif <path>` SARIF 2.1.0 exporter (`internal/report/sarif.go`) covering flagged LAN devices and active UPnP IGD router port-forwards.
+
 ## 1.3.0 - 2026-12-26
 
 - Added X.509 certificate CN, Organization, and SAN (up to 4 DNS names) extraction in `internal/probe` (including Google Cast TLS port `8009`) and used those signals in `internal/classify` to fingerprint devices behind randomized or unlisted MACs.

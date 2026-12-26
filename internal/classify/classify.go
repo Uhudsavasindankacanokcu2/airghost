@@ -22,6 +22,7 @@ type Device struct {
 	TXT          []string              `json:"txt,omitempty"`
 	ONVIF        *discover.ONVIFDevice `json:"onvif,omitempty"`
 	Tuya         *discover.TuyaDevice  `json:"tuya,omitempty"`
+	Matter       *discover.MatterInfo  `json:"matter,omitempty"`
 	Ports        []probe.PortInfo      `json:"ports,omitempty"`
 	Risk         string                `json:"risk"`       // low, medium, high
 	RiskScore    int                   `json:"risk_score"` // 0..100
@@ -97,6 +98,15 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 				hasService(dev.Services, "_airplay") ||
 				hasService(dev.Services, "_companion-link")) {
 			dev.Vendor = "Apple"
+		}
+		if mi := discover.ParseMatterFromMDNS(mdns.Services, mdns.TXT); mi != nil {
+			dev.Matter = mi
+			if (dev.Vendor == "Unknown" || dev.Vendor == "Private / Randomized MAC") && mi.VendorName != "" {
+				dev.Vendor = mi.VendorName
+			}
+			if dev.Model == "" && mi.ModelName != "" {
+				dev.Model = mi.ModelName
+			}
 		}
 	}
 	if ssdp != nil {
@@ -188,9 +198,9 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		dev.Kind = "smart_tv"
 	case vendor.Hint == "audio" || tlsKind == "smart_speaker":
 		dev.Kind = "smart_speaker"
-	case vendor.Hint == "iot" || tlsKind == "iot_sensor" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit"):
+	case vendor.Hint == "iot" || tlsKind == "iot_sensor" || hasMQTT || hasHA || hasService(dev.Services, "_hap") || hasService(dev.Services, "_matter") || hasService(dev.Services, "_homekit") || (dev.Matter != nil && dev.Matter.Role != "thread_border_router"):
 		dev.Kind = "iot_sensor"
-	case vendor.Hint == "network" || tlsKind == "router":
+	case vendor.Hint == "network" || tlsKind == "router" || (dev.Matter != nil && dev.Matter.Role == "thread_border_router"):
 		dev.Kind = "router"
 	case vendor.Hint == "compute" || hasService(dev.Services, "_airplay") || hasService(dev.Services, "_ssh"):
 		dev.Kind = "workstation"
@@ -265,6 +275,17 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 	}
 	if hasMQTT {
 		addRisk("medium", 20, "unencrypted MQTT broker port 1883 exposed")
+	}
+	if dev.Matter != nil && dev.Matter.CommissioningOpen {
+		msg := "Matter commissioning window open (_matterc._udp / CM!=0)"
+		if dev.Matter.VendorName != "" {
+			msg += " (" + dev.Matter.VendorName + ")"
+		}
+		if airbnbMode {
+			addRisk("high", 45, msg)
+		} else {
+			addRisk("medium", 35, msg)
+		}
 	}
 
 	if score > 100 {
