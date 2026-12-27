@@ -24,6 +24,7 @@ type Device struct {
 	ONVIF        *discover.ONVIFDevice `json:"onvif,omitempty"`
 	Tuya         *discover.TuyaDevice  `json:"tuya,omitempty"`
 	Matter       *discover.MatterInfo  `json:"matter,omitempty"`
+	HomeKit      *discover.HomeKitInfo `json:"homekit,omitempty"`
 	Ports        []probe.PortInfo      `json:"ports,omitempty"`
 	Risk         string                `json:"risk"`       // low, medium, high
 	RiskScore    int                   `json:"risk_score"` // 0..100
@@ -110,6 +111,12 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 				dev.Model = mi.ModelName
 			}
 		}
+		if hk := discover.ParseHomeKitFromMDNS(mdns.Services, mdns.TXT); hk != nil {
+			dev.HomeKit = hk
+			if dev.Model == "" && hk.Model != "" {
+				dev.Model = hk.Model
+			}
+		}
 		if svcVendor, _ := inferFromMDNSServices(dev.Services); svcVendor != "" && (dev.Vendor == "Unknown" || dev.Vendor == "Private / Randomized MAC") {
 			dev.Vendor = svcVendor
 		}
@@ -190,11 +197,12 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 		}
 	}
 	hasONVIF := onvif != nil || hasService(dev.Services, "_onvif") || hasService(dev.Services, "_axis-video")
+	hasHomeKitCamera := dev.HomeKit != nil && (dev.HomeKit.CategoryID == 17 || dev.HomeKit.CategoryID == 18)
 
 	switch {
 	case dev.IsGateway:
 		dev.Kind = "router"
-	case vendor.Hint == "camera" || tlsKind == "camera" || hasRTSP || hasONVIF || hasCamSDK || hasCamKeyword:
+	case vendor.Hint == "camera" || tlsKind == "camera" || hasRTSP || hasONVIF || hasCamSDK || hasCamKeyword || hasHomeKitCamera:
 		dev.Kind = "camera"
 	case vendor.Hint == "nas" || tlsKind == "nas":
 		dev.Kind = "nas"
@@ -291,6 +299,28 @@ func ClassifyFull(arp discover.ARPEntry, mdns *discover.MDNSRecord, ssdp *discov
 			addRisk("high", 45, msg)
 		} else {
 			addRisk("medium", 35, msg)
+		}
+	}
+	if hasHomeKitCamera {
+		msg := "HomeKit camera category advertised"
+		if dev.HomeKit != nil && dev.HomeKit.Category != "" {
+			msg += " (" + dev.HomeKit.Category + ")"
+		}
+		if airbnbMode {
+			addRisk("high", 40, msg)
+		} else {
+			addRisk("medium", 30, msg)
+		}
+	}
+	if dev.HomeKit != nil && dev.HomeKit.Unpaired {
+		msg := "HomeKit accessory unpaired (sf=1, pairing open)"
+		if dev.HomeKit.Category != "" {
+			msg += " [" + dev.HomeKit.Category + "]"
+		}
+		if airbnbMode {
+			addRisk("high", 35, msg)
+		} else {
+			addRisk("medium", 20, msg)
 		}
 	}
 
